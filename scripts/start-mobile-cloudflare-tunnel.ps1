@@ -7,7 +7,6 @@ param(
   [string]$CodeExpiresAt = "",
   [int]$FrontendPort = 5173,
   [int]$BackendPort = 8021,
-  [int]$BridgePort = 8791,
   [string]$PythonPath = "",
   [string]$NpmPath = "npm",
   [string]$CloudflaredPath = "cloudflared",
@@ -19,7 +18,6 @@ param(
   [switch]$VerifyTunnelUrl,
   [int]$TunnelVerifyAttempts = 12,
   [int]$TunnelVerifyDelaySeconds = 3,
-  [switch]$SkipBridge,
   [switch]$SkipBackend,
   [switch]$SkipFrontend
 )
@@ -40,7 +38,6 @@ if ($authProvided -contains $true -and $authProvided -contains $false) {
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 $FrontendUrl = "http://127.0.0.1:$FrontendPort"
 $BackendUrl = "http://127.0.0.1:$BackendPort"
-$BridgeUrl = "http://127.0.0.1:$BridgePort"
 
 function New-EnvMap {
   param([hashtable]$Extra)
@@ -95,20 +92,9 @@ function Resolve-PythonPath {
 }
 
 function New-LaunchPlan {
-  $bridgeEnv = New-EnvMap @{
-    LIFE_INDEX_HOST_AGENT_TIMEOUT_SECONDS = (Get-EnvOrDefault -Name "LIFE_INDEX_HOST_AGENT_TIMEOUT_SECONDS" -Default "600")
-    LIFE_INDEX_HOST_AGENT_TOOL_HINT = (Get-EnvOrDefault -Name "LIFE_INDEX_HOST_AGENT_TOOL_HINT" -Default "")
-  }
-  if ($env:LIFE_INDEX_HOST_AGENT_ARGV_JSON) {
-    $bridgeEnv["LIFE_INDEX_HOST_AGENT_ARGV_JSON_CONFIGURED"] = "true"
-  } else {
-    $bridgeEnv["LIFE_INDEX_HOST_AGENT_ARGV_JSON_CONFIGURED"] = "false"
-  }
-
   $backendEnv = New-EnvMap @{
-    LIFE_INDEX_HOST_AGENT_URL = $BridgeUrl
-    LIFE_INDEX_HOST_AGENT_HTTP_TIMEOUT_SECONDS = (Get-EnvOrDefault -Name "LIFE_INDEX_HOST_AGENT_HTTP_TIMEOUT_SECONDS" -Default "600")
     LIFE_INDEX_PUBLIC_LINK_OPS_DISABLED = "1"
+    LIFE_INDEX_REMOTE_AI_DISABLED = "1"
   }
 
   # Pass public-link auth env vars when provided.
@@ -145,13 +131,6 @@ function New-LaunchPlan {
     dataDir = if (![string]::IsNullOrWhiteSpace($DataDir)) { $DataDir } else { $null }
     frontendUrl = $FrontendUrl
     backendUrl = $BackendUrl
-    bridgeUrl = $BridgeUrl
-    bridge = [ordered]@{
-      skip = [bool]$SkipBridge
-      command = $PythonPath
-      args = @("-m", "uvicorn", "host_agent_bridge.server:app", "--host", "127.0.0.1", "--port", [string]$BridgePort)
-      env = $bridgeEnv
-    }
     backend = [ordered]@{
       skip = [bool]$SkipBackend
       command = $PythonPath
@@ -330,6 +309,23 @@ function Get-PortListenerDetails {
   return $details
 }
 
+function Test-LoopbackPortBindable {
+  param([int]$Port)
+
+  $listener = $null
+  try {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
+    $listener.Start()
+    return $true
+  } catch {
+    return $false
+  } finally {
+    if ($listener) {
+      try { $listener.Stop() } catch {}
+    }
+  }
+}
+
 function Assert-FrontendPortAvailable {
   param(
     [int]$Port,
@@ -341,13 +337,17 @@ function Assert-FrontendPortAvailable {
   }
 
   $listeners = @(Get-PortListenerDetails -Port $Port)
-  if ($listeners.Count -eq 0) {
+  if ($listeners.Count -eq 0 -and (Test-LoopbackPortBindable -Port $Port)) {
     return
   }
 
-  $summary = ($listeners | ForEach-Object {
-    "pid=$($_.pid) name=$($_.name) command=$($_.commandLine)"
-  }) -join "; "
+  $summary = if ($listeners.Count -gt 0) {
+    ($listeners | ForEach-Object {
+      "pid=$($_.pid) name=$($_.name) command=$($_.commandLine)"
+    }) -join "; "
+  } else {
+    "port $Port could not be bound on 127.0.0.1 (listener probe unavailable or occupied)"
+  }
 
   $message = @(
     "Frontend port $Port is already in use;"
@@ -362,10 +362,19 @@ function Stop-StartedProcesses {
   param([object[]]$Processes)
 
   foreach ($startedProcess in $Processes) {
+    $startedPid = [int]$startedProcess.pid
+    # Kill the whole process tree first: the launched PowerShell wrapper owns
+    # node.exe grandchildren (frontend) that Stop-Process -Id alone would
+    # orphan, leaving ports like 15173 occupied after a failed tunnel start.
     try {
-      $runningProcess = Get-Process -Id ([int]$startedProcess.pid) -ErrorAction SilentlyContinue
+      & taskkill /PID $startedPid /T /F 2>$null | Out-Null
+    } catch {
+      # Best-effort cleanup after failed tunnel startup.
+    }
+    try {
+      $runningProcess = Get-Process -Id $startedPid -ErrorAction SilentlyContinue
       if ($runningProcess) {
-        Stop-Process -Id ([int]$startedProcess.pid) -Force -ErrorAction SilentlyContinue
+        Stop-Process -Id $startedPid -Force -ErrorAction SilentlyContinue
       }
     } catch {
       # Best-effort cleanup after failed tunnel startup.
@@ -439,12 +448,6 @@ if (!$LogDir) {
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
 $started = @()
-if (!$SkipBridge) {
-  if (!$env:LIFE_INDEX_HOST_AGENT_ARGV_JSON) {
-    Write-Warning "LIFE_INDEX_HOST_AGENT_ARGV_JSON is not configured. Smart AI+ endpoints will report unavailable until a host runtime is configured."
-  }
-  $started += Start-LoggedProcess -Name "bridge" -Command $PythonPath -Arguments $plan.bridge.args -Environment $plan.bridge.env -LogRoot $LogDir
-}
 if (!$SkipBackend) {
   $started += Start-LoggedProcess -Name "backend" -Command $PythonPath -Arguments $plan.backend.args -Environment $plan.backend.env -LogRoot $LogDir
 }
@@ -517,7 +520,6 @@ if ($VerifyTunnelUrl -and $tunnelUrl) {
 [ordered]@{
   frontendUrl = $FrontendUrl
   backendUrl = $BackendUrl
-  bridgeUrl = $BridgeUrl
   tunnelUrl = $tunnelUrl
   cloudflaredExitedEarly = $cloudflaredExitedEarly
   tunnelVerification = $tunnelVerification

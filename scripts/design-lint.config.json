@@ -18,9 +18,7 @@
       "whitelist": [
         "src/components/layout/TopNavBar.tsx",
         "src/components/layout/MobileMenu.tsx",
-        "src/components/layout/BottomNavBar.tsx",
-        "src/components/archives/TopicPie.tsx",
-        "src/components/archives/MoodBar.tsx"
+        "src/components/layout/OrbitConsole.tsx"
       ]
     },
     "no-arbitrary-geometry": {
@@ -33,6 +31,22 @@
       "pattern": "fontFamily:\\s*['\"](?!var\\()|font-family:\\s*[^v]",
       "flags": "",
       "description": "Font family must use CSS variables (var(--font-*)); literal font names flagged, var() exempt"
+    },
+    "no-transition-all": {
+      "pattern": "transition-all|transition:\\s*all",
+      "flags": "",
+      "description": "No transition: all — enumerate explicit transition properties (compositor-only motion discipline)"
+    },
+    "no-hover-shift": {
+      "pattern": "(group-)?hover:-?translate-|whileHover=.*\\by\\s*:",
+      "flags": "",
+      "description": "No positional shift on hover (DESIGN.md: hover feedback is limited to glow, border, opacity, or color)"
+    },
+    "no-legacy-glasscard-in-surfaces": {
+      "pattern": "from ['\"]@/components/celestial/GlassCard['\"]|\\bhoverable=",
+      "flags": "",
+      "description": "Migrated Panel/Studio surfaces must use strongly-typed @/components/surface primitives instead of raw GlassCard or boolean hoverable",
+      "scopeGlob": "src/{app/routes/Archives.tsx,app/routes/OrbitStudio.tsx,components/archives/*.tsx,components/studio/*.tsx}"
     }
   },
   "escapeHatch": "design-ok"

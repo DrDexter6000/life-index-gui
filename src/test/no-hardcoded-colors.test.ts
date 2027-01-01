@@ -32,8 +32,6 @@ const OTHER_AGENT_FILES = new Set([
   'src/app/routes/Recall.tsx',
   'src/components/editor/SimpleEditor.tsx',
   'src/components/editor/MetadataSidebar.tsx',
-  'src/components/layout/BottomNavBar.tsx',
-  'src/components/layout/HeroIntro.tsx',
   'src/components/layout/VideoBackground.tsx',
   'src/components/layout/ParticleCanvas.tsx',
   'src/components/journal/MarkdownRenderer.tsx',
@@ -43,7 +41,6 @@ const OTHER_AGENT_FILES = new Set([
   'src/app/routes/Recall.test.tsx',
   'src/components/editor/SimpleEditor.test.tsx',
   'src/components/editor/MetadataSidebar.test.tsx',
-  'src/components/layout/BottomNavBar.test.tsx',
   'src/components/journal/MarkdownRenderer.test.tsx',
 ]);
 
@@ -58,18 +55,11 @@ const JUSTIFIED_EXCEPTIONS: Record<string, string[]> = {
   // No token exists for this specific shade; --color-void (#0a0c12) is too dark.
   'src/app/routes/TheCore.tsx': ['#1a1f2c'],
 
-  // FALLBACK_PALETTE for Nivo chart — runtime color data.
-  // #67E8F9, #FF716C, #CBD5E1 have no design token equivalents.
-  'src/components/archives/TopicPie.tsx': ['#67E8F9', '#FF716C', '#CBD5E1'],
-
   // Zod default value — runtime configuration, #CBD5E1 has no token.
   'src/lib/schemas.ts': ['#CBD5E1'],
 
-  // ECharts canvas-rendered charts require concrete color values; CSS vars are not supported.
-  // These hex values map directly to design tokens: gold #ffe792, cyan #85fff2, coral #ffb4a6,
-  // lavender #C4B6FE, amber #F9873E, primary #e8eaf0, secondary #818695.
+  // MonthlyHeatmap data palette
   'src/components/archives/MonthlyHeatmap.tsx': ['#ffe792', '#85fff2', '#ffb4a6', '#e8eaf0', '#818695'],
-  'src/components/archives/PeopleGraph.tsx': ['#ffe792', '#85fff2', '#ffb4a6', '#C4B6FE', '#e8eaf0', '#F9873E', '#f0f2f8'],
 };
 
 /**

@@ -17,8 +17,9 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.adapter.cli_adapter import CLIAdapter
+from backend.config import resolve_host_agent_url
 from backend.models.response import APIResponse
-from host_agent_bridge.contracts import (
+from backend.core.host_agent_contracts import (
     HEALTH_SCHEMA,
     METADATA_SCHEMA,
     QUERY_SCHEMA,
@@ -71,8 +72,7 @@ class HostAgentMetadataRequest(BaseModel):
 
 def get_host_agent_url() -> str | None:
     """Return the user-provided host-agent handoff endpoint, if configured."""
-    value = os.environ.get("LIFE_INDEX_HOST_AGENT_URL", "").strip()
-    return value.rstrip("/") if value else None
+    return resolve_host_agent_url()
 
 
 def host_agent_http_timeout_seconds() -> float:

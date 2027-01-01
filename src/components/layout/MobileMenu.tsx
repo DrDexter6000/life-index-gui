@@ -1,9 +1,11 @@
-import { useEffect, useRef, useMemo, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useRef, useMemo, type CSSProperties, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import { Link } from 'react-router';
 import { motion, AnimatePresence } from 'motion/react';
 import { useUIStore } from '@/stores/ui';
 import { useTranslation } from '@/hooks/useTranslation';
-import { getStarweaveConnectionState, type HostAgentCapability } from '@/lib/health-status';
+import { getOrbitConnectionState, type HostAgentCapability } from '@/lib/health-status';
+import { LiquidPill } from '@/components/celestial/LiquidPill';
+import { useSlidingIndicator } from '@/components/celestial/SlidingCapsuleTabs';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -17,7 +19,6 @@ export interface NavItem {
 export interface NavItemRenderState {
   item: NavItem;
   active: boolean;
-  desktopLinkStyle: CSSProperties;
   mobileLinkStyle: CSSProperties;
   mobileCnStyle: CSSProperties;
   mobileEnStyle: CSSProperties;
@@ -30,6 +31,7 @@ interface MobileMenuProps {
   onClose: () => void;
   onNavClick: (e: ReactMouseEvent<HTMLAnchorElement>) => void;
   capability: HostAgentCapability;
+  toggleButtonRef?: RefObject<HTMLButtonElement | null>;
 }
 
 // ─── Style Constants ─────────────────────────────────────────────────────────
@@ -42,7 +44,7 @@ const MOBILE_BLUR_OVERLAY_STYLE = {
 const MOBILE_DROPDOWN_STYLE = {
   top: '4.5rem',
   right: '1.5rem',
-  minWidth: '200px',
+  width: '284px',
   background: 'var(--color-nav-mobile-dropdown-bg)',
   backdropFilter: 'blur(9px) saturate(140%)',
   WebkitBackdropFilter: 'blur(9px) saturate(140%)',
@@ -132,28 +134,36 @@ const MOBILE_DIVIDER_STYLE = {
 } as const satisfies CSSProperties;
 
 const MOBILE_LANGUAGE_SECTION_STYLE = {
-  padding: '0',
-  gap: '0.5rem',
+  padding: '0.1875rem',
+  gap: '0.125rem',
 } as const satisfies CSSProperties;
 
 const MOBILE_LANGUAGE_BUTTON_ACTIVE_STYLE = {
-  padding: '0.375rem 0.625rem',
+  width: '2.25rem',
+  height: '1.75rem',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
   fontSize: '0.75rem',
   fontWeight: 500,
   fontFamily: 'var(--font-control)',
-  letterSpacing: '0.08em',
-  borderRadius: '8px',
-  background: 'var(--color-gold-10)',
+  letterSpacing: '0.06em',
+  borderRadius: '9999px',
+  background: 'transparent',
   color: 'var(--color-gold)',
 } as const satisfies CSSProperties;
 
 const MOBILE_LANGUAGE_BUTTON_INACTIVE_STYLE = {
-  padding: '0.375rem 0.625rem',
+  width: '2.25rem',
+  height: '1.75rem',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
   fontSize: '0.75rem',
   fontWeight: 500,
   fontFamily: 'var(--font-control)',
-  letterSpacing: '0.08em',
-  borderRadius: '8px',
+  letterSpacing: '0.06em',
+  borderRadius: '9999px',
   background: 'transparent',
   color: 'var(--color-secondary)',
 } as const satisfies CSSProperties;
@@ -222,15 +232,17 @@ export function getMobileLanguageButtonStyle(isActive: boolean): CSSProperties {
  * Handles lightweight overlay, dropdown rendering, focus trap, and language switching.
  * Toggle button remains in TopNavBar.
  */
-export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, capability }: MobileMenuProps) {
+export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, capability, toggleButtonRef }: MobileMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
-  const { lang, toggleLang } = useUIStore();
+  const langTrackRef = useRef<HTMLDivElement>(null);
+  const { lang, setLang } = useUIStore();
+  const langPillGeom = useSlidingIndicator(langTrackRef, `${lang}-${isOpen ? 'open' : 'closed'}`);
   const { t } = useTranslation();
-  const starweaveMobileLabel = lang === 'en' ? 'Starweave AI+' : t('starweaveMobileLabel');
-  const starweaveState = getStarweaveConnectionState(capability);
-  const mobileStatusDotStyle = starweaveState === 'online'
+  const orbitMobileLabel = lang === 'en' ? 'Orbit AI+' : t('orbitMobileLabel');
+  const orbitState = getOrbitConnectionState(capability);
+  const mobileStatusDotStyle = orbitState === 'online'
     ? MOBILE_STATUS_DOT_ONLINE_STYLE
-    : starweaveState === 'checking'
+    : orbitState === 'checking'
       ? MOBILE_STATUS_DOT_CHECKING_STYLE
       : MOBILE_STATUS_DOT_OFFLINE_STYLE;
 
@@ -239,10 +251,15 @@ export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, c
     en: getMobileLanguageButtonStyle(lang === 'en'),
   }), [lang]);
 
-  // Close menu when clicking outside
+  // Close menu when clicking outside (excluding the toggle button itself so clicking
+  // the toggle button cleanly closes instead of close-on-mousedown + reopen-on-click)
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (toggleButtonRef?.current?.contains(target)) {
+        return;
+      }
+      if (menuRef.current && !menuRef.current.contains(target)) {
         onClose();
       }
     };
@@ -254,7 +271,7 @@ export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, c
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, toggleButtonRef]);
 
   // Prevent body scroll when menu is open
   useEffect(() => {
@@ -283,6 +300,12 @@ export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, c
     const lastElement = focusableElements[focusableElements.length - 1];
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        toggleButtonRef?.current?.focus({ preventScroll: true });
+        return;
+      }
       if (e.key !== 'Tab') return;
 
       if (e.shiftKey) {
@@ -303,12 +326,12 @@ export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, c
       firstElement.focus({ preventScroll: true });
     });
 
-    menu.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('keydown', handleKeyDown);
     return () => {
       window.cancelAnimationFrame(focusFrame);
-      menu.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen]);
+  }, [isOpen, onClose, toggleButtonRef]);
 
   return (
     <>
@@ -319,7 +342,7 @@ export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, c
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            transition={{ duration: 0.55, ease: [0.42, 0, 0.25, 1] }}
             className="fixed inset-0 lg:hidden"
             style={MOBILE_BLUR_OVERLAY_STYLE}
             onClick={onClose}
@@ -334,10 +357,10 @@ export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, c
             ref={menuRef}
             role="dialog"
             aria-label={t('navigationMenu')}
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+            initial={{ opacity: 0, y: -10, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.985 }}
+            transition={{ duration: 0.62, ease: [0.42, 0, 0.25, 1] }}
             className="absolute lg:hidden"
             style={MOBILE_DROPDOWN_STYLE}
           >
@@ -354,32 +377,32 @@ export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, c
                 to={item.path}
                 data-nav-path={item.path}
                 onClick={onNavClick}
-                className="flex items-center justify-between mb-[0.625rem] last:mb-0 transition-all duration-200"
+                className="flex items-center justify-between mb-[0.625rem] last:mb-0 transition-colors duration-200"
                 style={mobileLinkStyle}
                 onMouseEnter={(e) => {
                   if (!active) {
                     e.currentTarget.style.background = 'var(--color-gold-10)';
-                    const cn = e.currentTarget.querySelector('.nav-cn') as HTMLElement;
-                    if (cn) cn.style.color = 'var(--color-gold)';
+                    const primary = e.currentTarget.querySelector('.nav-primary') as HTMLElement;
+                    if (primary) primary.style.color = 'var(--color-gold)';
                   }
                 }}
                 onMouseLeave={(e) => {
                   if (!active) {
                     e.currentTarget.style.background = 'transparent';
-                    const cn = e.currentTarget.querySelector('.nav-cn') as HTMLElement;
-                    if (cn) cn.style.color = 'var(--color-primary)';
+                    const primary = e.currentTarget.querySelector('.nav-primary') as HTMLElement;
+                    if (primary) primary.style.color = 'var(--color-primary)';
                   }
                 }}
               >
                 <div className="flex items-center" style={MOBILE_NAV_TEXT_GROUP_STYLE}>
                   <span
-                    className="nav-cn font-semibold transition-colors duration-200"
+                    className="nav-primary font-semibold transition-colors duration-200"
                     style={mobileCnStyle}
                   >
                     {item.cn}
                   </span>
                   <span
-                    className="nav-en text-xs tracking-wider uppercase transition-colors duration-200"
+                    className="nav-secondary text-xs tracking-wider uppercase transition-colors duration-200"
                     style={mobileEnStyle}
                   >
                     {item.en}
@@ -400,35 +423,43 @@ export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, c
             <div
               className="flex flex-nowrap items-center justify-between gap-3"
               style={MOBILE_FOOTER_STYLE}
-              data-testid="mobile-starweave-footer"
+              data-testid="mobile-orbit-footer"
             >
-              <div className="flex min-w-0 flex-shrink items-center gap-2" data-testid="mobile-starweave-status">
+              <Link
+                to="/maintenance/host-agent"
+                onClick={onClose}
+                className="flex min-w-0 flex-shrink items-center gap-2 rounded-lg px-1.5 py-1 transition-colors duration-200 hover:bg-white/[0.06]"
+                data-testid="mobile-orbit-status"
+              >
                 <span
                   className="h-1.5 w-1.5 flex-shrink-0 rounded-full"
                   style={mobileStatusDotStyle}
-                  aria-label={t('starweaveMobileStatusDot')}
+                  aria-label={t('orbitMobileStatusDot')}
                 />
                 <span
                   className="truncate"
                   style={MOBILE_STATUS_LABEL_STYLE}
-                  data-testid="mobile-starweave-label"
+                  data-testid="mobile-orbit-label"
                 >
-                  {starweaveMobileLabel}
+                  {orbitMobileLabel}
                 </span>
-              </div>
+              </Link>
 
               <div
-                className="flex flex-shrink-0 items-center justify-center rounded-full border border-white/[0.08] p-1"
+                ref={langTrackRef}
+                className="relative flex flex-shrink-0 items-center justify-center rounded-full border border-white/[0.08]"
                 style={MOBILE_LANGUAGE_SECTION_STYLE}
                 data-testid="mobile-language-segment"
               >
+                <LiquidPill geom={langPillGeom} tint="var(--color-gold-15)" />
                 <button
                   type="button"
                   aria-label={t('switchToZh')}
+                  data-sliding-active={lang === 'zh' ? 'true' : undefined}
                   onClick={() => {
-                    if (lang !== 'zh') toggleLang();
+                    if (lang !== 'zh') setLang('zh');
                   }}
-                  className="transition-all duration-200"
+                  className="relative z-10 transition-colors duration-200"
                   style={mobileLanguageStyles.zh}
                   onMouseEnter={(e) => {
                     if (lang !== 'zh') {
@@ -445,14 +476,15 @@ export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, c
                 >
                   中
                 </button>
-                <span style={MOBILE_LANGUAGE_SEPARATOR_STYLE}>/</span>
+                <span className="relative z-10" style={MOBILE_LANGUAGE_SEPARATOR_STYLE} aria-hidden="true">/</span>
                 <button
                   type="button"
                   aria-label={t('switchToEn')}
+                  data-sliding-active={lang === 'en' ? 'true' : undefined}
                   onClick={() => {
-                    if (lang !== 'en') toggleLang();
+                    if (lang !== 'en') setLang('en');
                   }}
-                  className="transition-all duration-200"
+                  className="relative z-10 transition-colors duration-200"
                   style={mobileLanguageStyles.en}
                   onMouseEnter={(e) => {
                     if (lang !== 'en') {

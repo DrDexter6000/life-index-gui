@@ -39,9 +39,9 @@
 
 ## TL;DR
 
-Life Index CLI 是给 Agent 的原生工具层；Life Index GUI 是给人类用户的体验层。CLI 负责可靠的数据与能力边界，GUI 负责把写入、搜索、回看、移动访问和 AI+ 结果呈现成一个可以长期使用的界面。
+Life Index CLI（`v2.1.0+`）是给 Agent 的原生工具层；Life Index GUI 是给人类用户的纯 L4 呈现与交互层。CLI 负责可靠的数据、无损原图归档与能力边界，GUI 负责把碎片随手记 / 结构化日志写入、关键词与星轨 AI+（Orbit AI+）检索、杂志风回看（含逻辑反链与 EXIF 检视）、星图面板以及安全手机远控呈现成一个可以长期使用的界面。
 
-GUI 也会消费 CLI 的实体图谱回报：搜索可显示实体扩展归因，实体链接可打开档案页，review cards 可预览和确认 CLI-backed 实体维护动作。发布范围见 [CHANGELOG.md](CHANGELOG.md)，本机兼容性以 `/api/version` 为准。
+GUI 也会消费 CLI 的实体图谱回报：搜索可显示实体扩展归因，实体链接可打开档案页，review cards 可预览和确认 CLI-backed 维护动作。发布范围见 [CHANGELOG.md](CHANGELOG.md)，本机版本与 CLI 握手兼容性以 `/api/v1/system/handshake` 及 `/api/version` 为准。
 
 
 <p align="center">
@@ -81,7 +81,7 @@ Life Index 的底层能力适合 Agent 调用，但人需要一个可扫描、�
 | --- | --- |
 | 人类体验优先 | GUI 服务人类用户：写入安静、搜索可扫、证据可追、移动访问不打断现场记录。 |
 | 忠实边界 | GUI/backend 不直接读写 journals、附件、索引、SQLite 缓存或实体图谱；持久数据访问走 CLI contract。 |
-| 智能归宿主 | AI+ 星轨只发起 handoff 并显示证据、状态、引用和回答；GUI 不内置模型、不选择供应商、不假装自己有心智。 |
+| 智能归宿主 | 星轨 AI+（Orbit AI+）只发起 handoff 并显示证据、状态、引用和回答；GUI 不内置模型、不选择供应商、不假装自己有心智。 |
 
 ## 真实界面
 
@@ -103,7 +103,7 @@ Life Index 的底层能力适合 Agent 调用，但人需要一个可扫描、�
   <img src="public/launch/life-index-gui-ai-grounded-panel.png" alt="Life Index GUI AI+ 有据回答真实截图" width="860" />
 </p>
 
-AI+ 星轨把问题交给你的宿主 agent，由宿主 agent 使用 Life Index CLI 检索证据并合成回答。没接宿主 agent 时，AI+ 会诚实显示 `offline` / `unavailable`；写入、关键词搜索和本地浏览仍然可用。
+星轨 AI+（Orbit AI+）把问题交给你的宿主 agent，由宿主 agent 使用 Life Index CLI 检索证据并合成回答。没接宿主 agent 时，AI+ 会诚实显示 `offline` / `unavailable`；写入、关键词搜索和本地浏览仍然可用。
 
 ## 快速开始
 
@@ -111,9 +111,9 @@ AI+ 星轨把问题交给你的宿主 agent，由宿主 agent 使用 Life Index 
 
 - Node.js 22+
 - Python 3.11-3.13（当前依赖的 `pydantic-core` / `Pillow` 尚未覆盖 Python 3.14 wheel）
-- Life Index CLI 已安装并可在本机运行
-- 可选：宿主 agent，用于 AI+ grounded answer / smart metadata
-- 可选：`cloudflared`，用于临时手机访问（唯一支持的公网隧道）
+- Life Index CLI `v2.1.0+` 已安装并可在本机运行（需要 HEIC 预览派生时可选安装 `pillow-heif`）
+- 可选：宿主 agent，用于星轨 AI+（Orbit AI+）有据问答
+- 可选：`cloudflared`，用于 v1.0 临时加密手机远程访问（Tailscale Serve / 自定义 HTTPS 长期配对规划在 v1.1）
 
 ```bash
 git clone https://github.com/DrDexter6000/life-index-gui.git
@@ -126,29 +126,33 @@ pip install -r backend/requirements.txt
 
 GUI 的本地开发、测试和构建工具（`vite` / `typescript` / `vitest` / `eslint` / `tailwindcss`）都在 devDependencies；`npm ci --include=dev` 可抵消 `NODE_ENV=production` 或 `npm config omit=dev`，避免 `vite: not found` 或构建失败。
 
-终端 1，启动 backend：
+### 一键无痛启动（推荐）
+
+- **Windows 用户**：直接双击仓库根目录的 `Start-LifeIndex.bat`（关闭双击 `Stop-LifeIndex.bat`）
+- **命令行 / Agent 一键启动**：
 
 ```bash
+npm run start        # 同时拉起内置 Orbit AI+ (:8791) + Backend (:8000) + GUI (:5173) 并自动打开浏览器
+npm run stop         # 干净停止上述 3 个项目自属进程（不误杀其他进程）
+# CLI / 宿主 Agent 无头调用（返回结构化 JSON、不弹浏览器）：
+npm run start -- --json --no-open
+```
+
+首次开启 Orbit AI+ 只需在浏览器访问 `http://127.0.0.1:5173/maintenance/host-agent`，选择模型预设并粘贴 API Key（保存到本机 `~/.life-index-orbit/config.json`，不进仓库/日记目录），保存后立即热生效，无需重启或手配环境变量。
+
+<details>
+<summary>开发者热重载模式（分别启动终端）</summary>
+
+```bash
+# 终端 1：后端
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
-```
-
-终端 2，启动 frontend：
-
-```bash
+# 终端 2：前端开发服务器
 npm run dev
-```
-
-打开：
-
-```text
-http://127.0.0.1:5173
-```
-
-生产构建：
-
-```bash
+# 生产构建
 npm run build
 ```
+
+</details>
 
 ### 让你的 agent 找得到 GUI
 
@@ -171,9 +175,9 @@ npm run gui-upgrade:apply
 
 `plan` 只检查 checkout、Node、Python backend 和 CLI 依赖状态；`apply` 不会在原地运行 git、npm、pip、skill sync 或 stack verification。需要更新或程序环境不一致时，它会以 `GUI_UPGRADE_REINSTALL_REQUIRED` fail closed，并要求保留现有 checkout 与共享/全局环境不动，按照 [docs/AGENT_UPDATE_PLAYBOOK.md](docs/AGENT_UPDATE_PLAYBOOK.md) 新建一个干净的专用 GUI 安装。`npm run verify-stack` 是新安装完成后的独立验证步骤。
 
-## 手机临时访问
+## 手机远程访问
 
-公网链接是显式风险操作：目前仅支持 `cloudflared` Quick Tunnel，不支持 SSH/ngrok/frp 路径。用完应立即停止。生成失败时 GUI 会 fail-closed，不暴露半配置入口。
+手机远程访问在 v1.0 仅开放 **`cloudflared` Quick Tunnel 临时通道**（右上角「公开链接」或 `npm run remote-link:start` 启动，带一次性码鉴权，不透传 SSE，AI+ 默认关闭）；**Tailscale Serve / 自定义 HTTPS 长期安全配对与会话吊销规划在 v1.1** 的统一 RemoteSession 架构交付——`/maintenance/host-agent` 页面当前如实显示「规划中 · v1.1」，不会再生成无法兑换的配对码（`POST /api/v1/remote/pair` 以 `501 REMOTE_PAIRING_PLANNED` fail-closed）。不支持未鉴权的裸露端口或 SSH/ngrok/frp 路径；所有本地控制面与配置写入接口在远程通道一律 fail-closed 拦截。
 
 宿主 agent / 无头入口可以直接运行：
 

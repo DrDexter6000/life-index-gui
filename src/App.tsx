@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import {
   createBrowserRouter,
   Navigate,
@@ -7,23 +7,27 @@ import {
 } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Layout } from './Layout';
-import { ErrorBoundary } from '@/components/celestial/ErrorBoundary';
+import { ErrorBoundary, RouteErrorBoundary } from '@/components/celestial/ErrorBoundary';
+import i18n from '@/i18n';
+import { HostAgentStreamProvider } from '@/hooks/useHostAgent';
+import { lazyRoute } from '@/lib/lazy-route';
 import TheCore from '@/app/routes/TheCore';
 import DiagnosticCenterLayout from '@/components/maintenance/DiagnosticCenterLayout';
 
-// Lazy-loaded route pages for code splitting
-const Recall = lazy(() => import('@/app/routes/Recall'));
-const Archives = lazy(() => import('@/app/routes/Archives'));
-const JournalDetail = lazy(() => import('@/app/routes/JournalDetail'));
-const EmptyState = lazy(() => import('@/app/routes/EmptyState'));
-const HealthCenter = lazy(() => import('@/app/routes/HealthCenter'));
-const HostAgentGuide = lazy(() => import('@/app/routes/HostAgentGuide'));
-const EntityGraph = lazy(() => import('@/app/routes/EntityGraph'));
-const EntityProfile = lazy(() => import('@/app/routes/EntityProfile'));
-const IndexDiagnostics = lazy(() => import('@/app/routes/IndexDiagnostics'));
-const IndexTreeDiagnostics = lazy(() => import('@/app/routes/IndexTreeDiagnostics'));
-const ImportWorkflow = lazy(() => import('@/app/routes/ImportWorkflow'));
-const PublicLinkExchange = lazy(() => import('@/app/routes/PublicLinkExchange'));
+// Lazy-loaded route pages for code splitting (with single-shot stale-chunk recovery)
+const Recall = lazyRoute(() => import('@/app/routes/Recall'));
+const Archives = lazyRoute(() => import('@/app/routes/Archives'));
+const OrbitStudio = lazyRoute(() => import('@/app/routes/OrbitStudio'));
+const JournalDetail = lazyRoute(() => import('@/app/routes/JournalDetail'));
+const EmptyState = lazyRoute(() => import('@/app/routes/EmptyState'));
+const HealthCenter = lazyRoute(() => import('@/app/routes/HealthCenter'));
+const HostAgentGuide = lazyRoute(() => import('@/app/routes/HostAgentGuide'));
+const EntityGraphPlaceholder = lazyRoute(() => import('@/app/routes/EntityGraphPlaceholder'));
+const IndexDiagnostics = lazyRoute(() => import('@/app/routes/IndexDiagnostics'));
+const IndexTreeDiagnostics = lazyRoute(() => import('@/app/routes/IndexTreeDiagnostics'));
+const PublicLinkExchange = lazyRoute(() => import('@/app/routes/PublicLinkExchange'));
+const DeletedEntries = lazyRoute(() => import('@/app/routes/DeletedEntries'));
+const NotFound = lazyRoute(() => import('@/app/routes/NotFound'));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -38,11 +42,15 @@ const queryClient = new QueryClient({
 export const appRoutes: RouteObject[] = [
   {
     element: <Layout />,
+    errorElement: <RouteErrorBoundary />,
     children: [
       { path: '/', element: <TheCore /> },
       { path: '/home', element: <TheCore /> },
       { path: '/recall', element: <Recall /> },
       { path: '/archives', element: <Archives /> },
+      { path: '/studio', element: <OrbitStudio /> },
+      { path: '/studio/:moduleId', element: <OrbitStudio /> },
+      { path: '/index-tree', element: <Navigate to="/recall" replace /> },
 
       // Unified Diagnostic Center
       {
@@ -52,7 +60,7 @@ export const appRoutes: RouteObject[] = [
           { index: true, element: <Navigate to="/maintenance/health" replace /> },
           { path: 'health', element: <HealthCenter /> },
           { path: 'host-agent', element: <HostAgentGuide /> },
-          { path: 'entities', element: <EntityGraph /> },
+          { path: 'entities', element: <EntityGraphPlaceholder /> },
           { path: 'index', element: <IndexDiagnostics /> },
           { path: 'index-tree', element: <IndexTreeDiagnostics /> },
         ],
@@ -60,7 +68,6 @@ export const appRoutes: RouteObject[] = [
 
       // Legacy redirect
       { path: '/entities', element: <Navigate to="/maintenance/entities" replace /> },
-      { path: '/entities/:entityId', element: <EntityProfile /> },
 
       {
         path: '/journal/*',
@@ -70,9 +77,10 @@ export const appRoutes: RouteObject[] = [
           </ErrorBoundary>
         ),
       },
-      { path: '/import', element: <ImportWorkflow /> },
       { path: '/onboarding', element: <EmptyState /> },
+      { path: '/deleted', element: <DeletedEntries /> },
       { path: '/link', element: <PublicLinkExchange /> },
+      { path: '*', element: <NotFound /> },
     ],
   },
 ];
@@ -87,8 +95,10 @@ type AppRouter = ReturnType<typeof createAppRouter>;
 export default function App({ router = browserRouter }: { router?: AppRouter } = {}) {
   return (
     <QueryClientProvider client={queryClient}>
-      <Suspense fallback={<div data-testid="suspense-fallback" />}>
-        <RouterProvider router={router} />
+      <Suspense fallback={<div className="li-opening" data-testid="suspense-fallback">{i18n.t('openingApp')}</div>}>
+        <HostAgentStreamProvider>
+          <RouterProvider router={router} />
+        </HostAgentStreamProvider>
       </Suspense>
     </QueryClientProvider>
   );

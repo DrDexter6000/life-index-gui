@@ -10,7 +10,7 @@
 Life Index GUI uses conservative product versioning. Version numbers describe the maturity and public contract of the GUI experience layer, not the number of development rounds or internal phases.
 
 ## 2. Version Format
-`MAJOR.MINOR.PATCH`. The GUI is currently on the `0.x` line (pre-1.0).
+`MAJOR.MINOR.PATCH`. The GUI is on the `1.x` stable line (requiring Life Index CLI `2.1.0+`).
 
 ## 3. Conservative Product SemVer
 - `PATCH` is the default bump.
@@ -43,6 +43,7 @@ The GUI is a companion experience layer built on the Life Index CLI foundation, 
 - `v0.1.0` — first curated public export (product code only, clean history).
 - `v0.2.0` — v1-complete go-live: write (+ smart metadata) and search (+ AI+ grounded), AI+ host-agent surfaces default-on, async / fail-closed mobile link.
 - `v0.3.0` — remote access (headless + GUI, versioned `gui.remote_link.v1`), portable host-agent handoff protocol (conformance kit + reference adapters), and agent-native operations.
+- `v1.0.0` — first product-stable public generation on Life Index CLI `2.1.0+`: dual-track Fragment/Journal capture, magazine reader & 3-state backlinks, Scheme C Panel & Star-Loom motion system, Orbit AI+ SSE relay, and fail-closed temporary Quick Tunnel remote access.
 
 ## 8. Source of Truth
 Do not duplicate the current package version in general-purpose docs.

@@ -425,3 +425,153 @@ def test_attachment_endpoint_parses_cli_error_stdout():
     assert payload["ok"] is False
     assert payload["error"]["code"] == "ATTACHMENT_NOT_FOUND"
     mock_adapter.run_json.assert_not_awaited()
+
+
+def test_default_backend_host_binds_loopback_only(monkeypatch):
+    """Desktop backend must never default to 0.0.0.0 unauthenticated LAN exposure."""
+    import importlib
+    from backend import config as backend_config
+
+    monkeypatch.delenv("BACKEND_HOST", raising=False)
+    reloaded = importlib.reload(backend_config)
+    try:
+        assert reloaded.HOST == "127.0.0.1"
+    finally:
+        importlib.reload(backend_config)
+
+
+def test_desktop_mode_rejects_non_loopback_host_header(monkeypatch):
+    """Block DNS rebinding against the unauthenticated desktop backend."""
+    monkeypatch.delenv("LIFE_INDEX_PUBLIC_LINK_AUTH_ENABLED", raising=False)
+    response = client.get("/api/health", headers={"Host": "evil.example.com:8000"})
+    assert response.status_code == 403
+    payload = response.json()
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "HOST_NOT_ALLOWED"
+
+
+def test_desktop_mode_rejects_cross_origin_write(monkeypatch):
+    """Block cross-origin mutating API requests in desktop mode."""
+    monkeypatch.delenv("LIFE_INDEX_PUBLIC_LINK_AUTH_ENABLED", raising=False)
+    response = client.post(
+        "/api/search",
+        json={"query": "test"},
+        headers={"Origin": "https://evil.example.com"},
+    )
+    assert response.status_code == 403
+    payload = response.json()
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "ORIGIN_NOT_ALLOWED"
+
+
+def test_remote_auth_mode_blocks_config_and_disabled_ai_routes(monkeypatch):
+    """Remote listeners must block config endpoints and disabled AI+ routes."""
+    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_AUTH_ENABLED", "1")
+    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_SESSION_TOKEN", "secret-token")
+    monkeypatch.setenv("LIFE_INDEX_REMOTE_AI_DISABLED", "1")
+
+    cookies = {"li_pub_session": "secret-token"}
+
+    cfg_resp = client.post("/api/system/config", json={}, cookies=cookies)
+    assert cfg_resp.status_code == 403
+    assert cfg_resp.json()["error"]["code"] == "PUBLIC_LINK_AUTH_BLOCKED"
+
+    ai_resp = client.get("/api/host-agent/health", cookies=cookies)
+    assert ai_resp.status_code == 403
+    assert ai_resp.json()["error"]["code"] == "REMOTE_CHANNEL_AI_DISABLED"
+
+    ask_resp = client.post("/api/ask/query", json={}, cookies=cookies)
+    assert ask_resp.status_code == 403
+    assert ask_resp.json()["error"]["code"] == "REMOTE_CHANNEL_AI_DISABLED"
+
+    remote_ctrl_resp = client.get("/api/v1/remote/channels", cookies=cookies)
+    assert remote_ctrl_resp.status_code == 403
+    assert remote_ctrl_resp.json()["error"]["code"] == "PUBLIC_LINK_AUTH_BLOCKED"
+
+
+def test_remote_auth_mode_blocks_host_repair_apply(monkeypatch):
+    """Remote listeners can never trigger a host Data Doctor repair write.
+
+    ``/api/maintenance/repair/apply`` is a local-only control surface like
+    ``/api/index/rebuild``: even a well-formed, confirmed, proof-bearing body
+    carrying the valid session cookie is refused with 403 before any proof is
+    consumed or the CLI is reached.
+    """
+    from backend.routers import maintenance
+
+    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_AUTH_ENABLED", "1")
+    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_SESSION_TOKEN", "secret-token")
+
+    mock_adapter = MagicMock()
+    mock_adapter.maintenance_repair_apply = AsyncMock(
+        return_value={"success": True, "applied": True}
+    )
+    app.dependency_overrides[maintenance.get_cli] = lambda: mock_adapter
+    try:
+        response = client.post(
+            "/api/maintenance/repair/apply",
+            json={
+                "issueId": "layout.missing_generated_index:INDEX.md",
+                "confirmed": True,
+                "dryRunProof": "any-token",
+            },
+            cookies={"li_pub_session": "secret-token"},
+        )
+    finally:
+        app.dependency_overrides.pop(maintenance.get_cli, None)
+
+    assert response.status_code == 403
+    payload = response.json()
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "PUBLIC_LINK_AUTH_BLOCKED"
+    mock_adapter.maintenance_repair_apply.assert_not_called()
+
+
+def test_v1_system_handshake_and_desktop_config(monkeypatch):
+    """Desktop backend exposes /api/v1/system/handshake and local config posture."""
+    monkeypatch.delenv("LIFE_INDEX_PUBLIC_LINK_AUTH_ENABLED", raising=False)
+    monkeypatch.delenv("LIFE_INDEX_PUBLIC_LINK_SESSION_TOKEN", raising=False)
+    monkeypatch.delenv("LIFE_INDEX_HOST_AGENT_URL", raising=False)
+
+    mock_handshake = AsyncMock(
+        return_value={
+            "status": "ok",
+            "cli_available": True,
+            "compatible": True,
+            "upgrade_required": False,
+            "package_version": "2.1.0",
+            "repo_version": "2.1.0",
+            "onboarding_schema_version": "2.0",
+            "minimum_repo_version": "2.1.0",
+            "health_status": "healthy",
+            "checks": [],
+            "health": None,
+            "error": None,
+        }
+    )
+    with patch("backend.features.system.router.run_handshake", mock_handshake):
+        hs_resp = client.get("/api/v1/system/handshake")
+
+    assert hs_resp.status_code == 200
+    assert hs_resp.json()["ok"] is True
+    assert hs_resp.json()["data"]["status"] == "ok"
+
+    cfg_get = client.get("/api/system/config")
+    assert cfg_get.status_code == 200
+    assert cfg_get.json()["data"]["listener_mode"] == "desktop"
+    assert cfg_get.json()["data"]["host_agent_configured"] is False
+
+    cfg_bad = client.put("/api/system/config", json={"host_agent_url": "ftp://invalid"})
+    assert cfg_bad.status_code == 400
+    assert cfg_bad.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    cfg_put = client.put(
+        "/api/system/config",
+        json={"host_agent_url": "http://127.0.0.1:8791/"},
+    )
+    assert cfg_put.status_code == 200
+    assert cfg_put.json()["data"]["host_agent_url"] == "http://127.0.0.1:8791"
+
+    cfg_clear = client.put("/api/system/config", json={"host_agent_url": ""})
+    assert cfg_clear.status_code == 200
+    assert cfg_clear.json()["data"]["host_agent_configured"] is False

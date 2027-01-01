@@ -1,44 +1,25 @@
-"""Tests for journals router — CLI-backed list, detail, write, edit."""
+"""Tests for journals router — CLI-backed read-only list and detail.
 
-import io
-import json
-import tempfile
-from pathlib import Path
+The legacy ``POST /api/journals`` and ``PUT /api/journals/{id}`` write
+endpoints were retired in v1.0.0; structured writes live exclusively in the
+v1 capture router. These tests pin the reads and prove the retired write
+backdoors return 405 in both desktop and remote modes.
+"""
+
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import UploadFile
 from fastapi.testclient import TestClient
 
-import backend.routers.journals as journals_module
 from backend.main import app
 
 client = TestClient(app)
 
-
-def _patch_cli_adapter(return_value=None, side_effect=None, json_return=None):
-    """Patch CLIAdapter methods for a test."""
-    patches = []
-
-    def enter():
-        mock_adapter = MagicMock()
-        if return_value is not None:
-            mock_adapter.run = AsyncMock(return_value=return_value)
-        if side_effect is not None:
-            mock_adapter.run = AsyncMock(side_effect=side_effect)
-        if json_return is not None:
-            mock_adapter.run_json = AsyncMock(return_value=json_return)
-
-        p = patch("backend.routers.journals.CLIAdapter", return_value=mock_adapter)
-        patches.append(p)
-        p.start()
-        return mock_adapter
-
-    def exit():
-        for p in patches:
-            p.stop()
-
-    return enter, exit
+AUTH_ENV_KEYS = (
+    "LIFE_INDEX_PUBLIC_LINK_SESSION_TOKEN",
+    "LIFE_INDEX_PUBLIC_LINK_ONE_TIME_CODE",
+    "LIFE_INDEX_PUBLIC_LINK_CODE_EXPIRES_AT",
+)
 
 
 @pytest.mark.asyncio
@@ -400,396 +381,83 @@ async def test_get_journal_rejects_malformed_cli_payload():
     assert payload["error"]["code"] == "NOT_FOUND"
 
 
-@pytest.mark.asyncio
-async def test_create_journal_success():
-    """POST /api/journals creates a journal via CLI write."""
-    mock_adapter = MagicMock()
-    mock_adapter.run_serialized = AsyncMock(return_value="/path/to/new.md")
+# ── Retired legacy write endpoints: 405 backdoor gate ──────────────────────
 
-    with patch("backend.routers.journals.CLIAdapter", return_value=mock_adapter):
-        response = client.post(
-            "/api/journals",
-            data={
-                "title": "New Journal",
-                "content": "This is the content.",
-                "date": "2026-04-19",
-                "topic": "Life",
-                "mood": "Happy",
-            },
-        )
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["ok"] is True
-    called_args = mock_adapter.run_serialized.call_args[0][0]
-    assert called_args[:3] == ["write", "write", "--data"]
+LEGACY_WRITE_REQUESTS = [
+    ("POST", "/api/journals", {"data": {"title": "x", "content": "y"}}),
+    ("PUT", "/api/journals/2026/04/x", {"json": {"contentAppend": "x"}}),
+]
 
 
-@pytest.mark.asyncio
-async def test_create_journal_cli_error():
-    """POST /api/journals returns error when CLI write fails."""
-    from backend.adapter.cli_adapter import CLIError
+def _send_write(method: str, path: str, **kwargs):
+    if method == "POST":
+        return client.post(path, **kwargs)
+    return client.put(path, **kwargs)
 
-    mock_adapter = MagicMock()
-    mock_adapter.run_serialized = AsyncMock(
-        side_effect=CLIError(1, "write failed: missing date")
+
+def _clear_auth_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in AUTH_ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+
+
+def _enable_remote_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_SESSION_TOKEN", "remote-session-token")
+    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_ONE_TIME_CODE", "remote-one-time-code")
+    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_CODE_EXPIRES_AT", "4102444800")
+
+
+@pytest.mark.parametrize(("method", "path", "body"), LEGACY_WRITE_REQUESTS)
+def test_legacy_journal_writes_return_405_in_desktop_mode(
+    monkeypatch: pytest.MonkeyPatch, method, path, body
+):
+    """Desktop callers get 405 for the retired POST/PUT /api/journals backdoor."""
+    _clear_auth_env(monkeypatch)
+
+    response = _send_write(method, path, **body)
+
+    assert response.status_code == 405
+
+
+@pytest.mark.parametrize(("method", "path", "body"), LEGACY_WRITE_REQUESTS)
+def test_legacy_journal_writes_return_405_for_authenticated_remote_sessions(
+    monkeypatch: pytest.MonkeyPatch, method, path, body
+):
+    """Even an authenticated remote session cannot reach the retired writes: 405."""
+    _enable_remote_mode(monkeypatch)
+
+    response = _send_write(
+        method,
+        path,
+        headers={"Cookie": "life_index_public_link_session=remote-session-token"},
+        **body,
     )
 
-    with patch("backend.routers.journals.CLIAdapter", return_value=mock_adapter):
-        response = client.post(
-            "/api/journals",
-            data={"title": "Bad", "content": "x", "date": "2026-04-19"},
-        )
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["ok"] is False
+    assert response.status_code == 405
 
 
-@pytest.mark.asyncio
-async def test_edit_journal_delegates_existence_check_to_cli():
-    """PUT /api/journals/{id} must not inspect L1 files before calling CLI."""
-    mock_adapter = MagicMock()
-    mock_adapter.run_serialized = AsyncMock(return_value='{"success": true}')
+@pytest.mark.parametrize(("method", "path", "body"), LEGACY_WRITE_REQUESTS)
+def test_legacy_journal_writes_stay_behind_remote_auth_gate(
+    monkeypatch: pytest.MonkeyPatch, method, path, body
+):
+    """Unauthenticated remote requests are rejected before routing (401, never a write)."""
+    _enable_remote_mode(monkeypatch)
 
-    with patch("backend.routers.journals.CLIAdapter", return_value=mock_adapter):
-        response = client.put(
-            "/api/journals/2026/04/nonexistent",
-            json={"contentAppend": "append through CLI"},
-        )
+    response = _send_write(method, path, **body)
 
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["ok"] is True
-    called_args = mock_adapter.run_serialized.call_args[0][0]
-    assert called_args[:3] == ["edit", "--journal", "Journals/2026/04/nonexistent.md"]
+    assert response.status_code == 401
 
 
-# --- S2 Exit Gate: Write, Draft, And Confirmation Flow ---
+def test_openapi_has_no_legacy_journal_write_operations():
+    """The exported API surface exposes only GET for the legacy journals paths."""
+    paths = app.openapi()["paths"]
+
+    assert set(paths["/api/journals"]) == {"get"}
+    assert set(paths["/api/journals/{journal_id}"]) == {"get"}
 
 
-@pytest.mark.asyncio
-async def test_create_journal_passes_complete_data_json_to_cli():
-    """S2 gate: POST /api/journals sends all provided fields as --data JSON."""
-    mock_adapter = MagicMock()
-    mock_adapter.run_serialized = AsyncMock(
-        return_value='{"journal_path": "Journals/2026/05/life-index_2026-05-28_001.md"}'
-    )
+def test_openapi_keeps_v1_journal_write_surface():
+    """Structured journal writes remain available only under the v1 capture surface."""
+    paths = app.openapi()["paths"]
 
-    with patch("backend.routers.journals.CLIAdapter", return_value=mock_adapter):
-        response = client.post(
-            "/api/journals",
-            data={
-                "title": "S2 Test Entry",
-                "content": "Content for the test.",
-                "date": "2026-05-28",
-                "location": "Shanghai",
-                "weather": "Sunny",
-                "topic": "Work",
-                "mood": "Happy",
-                "people": "Alice, Bob",
-                "project": "Life Index",
-                "abstract": "Test abstract",
-                "tags": "test, s2",
-                "links": "https://example.com",
-            },
-        )
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["ok"] is True
-
-    # Verify CLI was called with ["write", "write", "--data", <json>]
-    call_args = mock_adapter.run_serialized.call_args[0][0]
-    assert call_args[:3] == ["write", "write", "--data"]
-    data_json = json.loads(call_args[3])
-    assert data_json["title"] == "S2 Test Entry"
-    assert data_json["content"] == "Content for the test."
-    assert data_json["date"] == "2026-05-28"
-    assert data_json["location"] == "Shanghai"
-    assert data_json["weather"] == "Sunny"
-    assert data_json["topic"] == "Work"
-    assert data_json["mood"] == "Happy"
-    assert data_json["people"] == "Alice, Bob"
-    assert data_json["project"] == "Life Index"
-    assert data_json["abstract"] == "Test abstract"
-    assert data_json["tags"] == "test, s2"
-    assert data_json["links"] == "https://example.com"
-
-
-@pytest.mark.asyncio
-async def test_create_journal_extracts_confirmation_state_from_cli_output():
-    """S2 gate: POST /api/journals returns needsConfirmation when CLI requests it."""
-    cli_output = json.dumps({
-        "journal_path": "Journals/2026/05/life-index_2026-05-28_001.md",
-        "needs_confirmation": True,
-        "confirmation": {
-            "message": "A journal already exists for this date. Overwrite?",
-            "choices": ["yes", "no"],
-        },
-    })
-
-    mock_adapter = MagicMock()
-    mock_adapter.run_serialized = AsyncMock(return_value=cli_output)
-
-    with patch("backend.routers.journals.CLIAdapter", return_value=mock_adapter):
-        response = client.post(
-            "/api/journals",
-            data={
-                "title": "Duplicate Date",
-                "content": "content",
-                "date": "2026-05-28",
-            },
-        )
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["ok"] is True
-    assert payload["data"]["needsConfirmation"] is True
-    assert payload["data"]["confirmation"]["message"] == (
-        "A journal already exists for this date. Overwrite?"
-    )
-    assert payload["data"]["id"] == "2026/05/life-index_2026-05-28_001"
-
-
-@pytest.mark.asyncio
-async def test_create_journal_validation_error_returns_structured_error():
-    """S2 gate: POST /api/journals returns structured validation error from CLI."""
-    from backend.adapter.cli_adapter import CLIError
-
-    mock_adapter = MagicMock()
-    mock_adapter.run_serialized = AsyncMock(
-        side_effect=CLIError(1, "write failed: missing date field")
-    )
-
-    with patch("backend.routers.journals.CLIAdapter", return_value=mock_adapter):
-        response = client.post(
-            "/api/journals",
-            data={"title": "No Date", "content": "x", "date": "2026-05-28"},
-        )
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["ok"] is False
-    assert payload["error"]["code"] == "VALIDATION_ERROR"
-    assert isinstance(payload["error"]["message"], str)
-    assert len(payload["error"]["message"]) > 0
-
-
-@pytest.mark.asyncio
-async def test_create_journal_cli_failure_returns_structured_error():
-    """S2 gate: POST /api/journals returns structured error on generic CLI failure."""
-    from backend.adapter.cli_adapter import CLIError
-
-    mock_adapter = MagicMock()
-    mock_adapter.run_serialized = AsyncMock(
-        side_effect=CLIError(2, "internal CLI error: disk full")
-    )
-
-    with patch("backend.routers.journals.CLIAdapter", return_value=mock_adapter):
-        response = client.post(
-            "/api/journals",
-            data={"title": "Test", "content": "x", "date": "2026-05-28"},
-        )
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["ok"] is False
-    assert "code" in payload["error"]
-    assert "message" in payload["error"]
-
-
-@pytest.mark.asyncio
-async def test_create_journal_extracts_id_from_path_in_cli_output():
-    """S2 gate: POST /api/journals extracts journal ID from raw CLI path output."""
-    mock_adapter = MagicMock()
-    mock_adapter.run_serialized = AsyncMock(
-        return_value="Journals/2026/05/life-index_2026-05-28_003.md"
-    )
-
-    with patch("backend.routers.journals.CLIAdapter", return_value=mock_adapter):
-        response = client.post(
-            "/api/journals",
-            data={"title": "Path Test", "content": "c", "date": "2026-05-28"},
-        )
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["ok"] is True
-    assert payload["data"]["id"] == "2026/05/life-index_2026-05-28_003"
-
-
-# --- TA-3: Create-time attachment upload (multipart) ---
-
-
-@pytest.mark.asyncio
-async def test_create_journal_with_attachment_stages_temp_file_and_passes_source_path_to_cli():
-    """Multipart create uploads files; CLI --data receives absolute source_path; temp files are cleaned."""
-    mock_adapter = MagicMock()
-    mock_adapter.run_serialized = AsyncMock(
-        return_value='{"journal_path": "Journals/2026/05/life-index_2026-05-28_004.md"}'
-    )
-
-    file_content = b"fake image bytes"
-    files = [
-        ("files", ("test-image.png", io.BytesIO(file_content), "image/png")),
-    ]
-
-    with patch("backend.routers.journals.CLIAdapter", return_value=mock_adapter):
-        response = client.post(
-            "/api/journals",
-            data={
-                "title": "Attachment Test",
-                "content": "See attached image.",
-                "date": "2026-05-28",
-            },
-            files=files,
-        )
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["ok"] is True
-
-    call_args = mock_adapter.run_serialized.call_args[0][0]
-    assert call_args[:3] == ["write", "write", "--data"]
-    data_json = json.loads(call_args[3])
-    assert data_json["title"] == "Attachment Test"
-    assert data_json["content"] == "See attached image."
-    assert "attachments" in data_json
-    assert len(data_json["attachments"]) == 1
-
-    attachment = data_json["attachments"][0]
-    assert "source_path" in attachment
-    source_path = Path(attachment["source_path"])
-    assert source_path.is_absolute()
-    assert source_path.name == "test-image.png"
-
-    # The staged temp file must have been cleaned up after the request.
-    assert not source_path.exists()
-    assert not source_path.parent.exists()
-
-
-@pytest.mark.asyncio
-async def test_prepare_attachments_keeps_safe_basenames_in_unique_request_children():
-    """Staging strips path components but preserves each safe basename and bytes."""
-    contents = [
-        b"forward slash bytes",
-        b"backslash bytes",
-        b"first duplicate bytes",
-        b"second duplicate bytes",
-        b"unicode filename bytes",
-    ]
-    uploads = [
-        UploadFile(file=io.BytesIO(contents[0]), filename="../nested/forward.txt"),
-        UploadFile(file=io.BytesIO(contents[1]), filename=r"..\nested\backslash.txt"),
-        UploadFile(file=io.BytesIO(contents[2]), filename="duplicate.txt"),
-        UploadFile(file=io.BytesIO(contents[3]), filename="duplicate.txt"),
-        UploadFile(file=io.BytesIO(contents[4]), filename="照片.png"),
-    ]
-
-    with tempfile.TemporaryDirectory() as request_dir:
-        request_root = Path(request_dir).resolve()
-        attachments = await journals_module._prepare_attachments(uploads, request_dir)
-        source_paths = [Path(item["source_path"]) for item in attachments]
-
-        assert [path.name for path in source_paths] == [
-            "forward.txt",
-            "backslash.txt",
-            "duplicate.txt",
-            "duplicate.txt",
-            "照片.png",
-        ]
-        assert all(request_root in path.parents for path in source_paths)
-        assert all(path.parent.parent == request_root for path in source_paths)
-        assert len({path.parent for path in source_paths}) == len(source_paths)
-        assert [path.read_bytes() for path in source_paths] == contents
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "filename",
-    ["", ".", "..", "folder/..", r"folder\..", "unsafe\x00name.txt", "bad:name.txt"],
-)
-async def test_prepare_attachments_falls_back_for_unsafe_filenames(filename):
-    """Empty, traversal, NUL, and platform-unsafe names stage as a safe fallback."""
-    with tempfile.TemporaryDirectory() as request_dir:
-        request_root = Path(request_dir).resolve()
-        upload = UploadFile(file=io.BytesIO(b"safe fallback bytes"), filename=filename)
-
-        attachment = (await journals_module._prepare_attachments([upload], request_dir))[0]
-        source_path = Path(attachment["source_path"])
-
-        assert source_path.name == "attachment"
-        assert source_path.parent.parent == request_root
-        assert source_path.read_bytes() == b"safe fallback bytes"
-
-
-@pytest.mark.asyncio
-async def test_create_journal_without_attachment_does_not_include_attachments_in_data():
-    """When no files are uploaded, the CLI --data dict omits attachments entirely."""
-    mock_adapter = MagicMock()
-    mock_adapter.run_serialized = AsyncMock(
-        return_value='{"journal_path": "Journals/2026/05/life-index_2026-05-28_005.md"}'
-    )
-
-    with patch("backend.routers.journals.CLIAdapter", return_value=mock_adapter):
-        response = client.post(
-            "/api/journals",
-            data={"title": "No Attachment", "content": "Plain text.", "date": "2026-05-28"},
-        )
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["ok"] is True
-
-    call_args = mock_adapter.run_serialized.call_args[0][0]
-    data_json = json.loads(call_args[3])
-    assert "attachments" not in data_json
-
-
-@pytest.mark.asyncio
-async def test_create_journal_attachment_cli_error_still_cleans_temp_files():
-    """If CLI write fails, staged temp files are still removed."""
-    from backend.adapter.cli_adapter import CLIError
-
-    mock_adapter = MagicMock()
-    mock_adapter.run_serialized = AsyncMock(
-        side_effect=CLIError(1, "write failed: disk full")
-    )
-
-    file_content = b"fake image bytes"
-    files = [
-        ("files", ("test-image.png", io.BytesIO(file_content), "image/png")),
-    ]
-
-    captured_paths: list[Path] = []
-    original_prepare = journals_module._prepare_attachments
-
-    async def capturing_prepare(files, temp_dir):
-        result = await original_prepare(files, temp_dir)
-        for item in result:
-            captured_paths.append(Path(item["source_path"]))
-        return result
-
-    with patch("backend.routers.journals.CLIAdapter", return_value=mock_adapter):
-        with patch(
-            "backend.routers.journals._prepare_attachments",
-            side_effect=capturing_prepare,
-        ):
-            response = client.post(
-                "/api/journals",
-                data={
-                    "title": "Failing Attachment",
-                    "content": "See attached image.",
-                    "date": "2026-05-28",
-                },
-                files=files,
-            )
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["ok"] is False
-
-    assert len(captured_paths) == 1
-    assert not captured_paths[0].exists()
-    assert not captured_paths[0].parent.exists()
+    assert "post" in paths["/api/v1/journals"]
+    assert "put" in paths["/api/v1/journals/{journal_id}"]

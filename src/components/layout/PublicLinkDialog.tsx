@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { publicLinkAPI, type PublicLinkStatus } from '@/lib/api-client';
 import { useTranslation } from '@/hooks/useTranslation';
 
@@ -6,6 +7,24 @@ interface PublicLinkDialogProps {
   isOpen: boolean;
   onClose: () => void;
 }
+
+const PHASE_MESSAGE_KEYS: Record<string, string> = {
+  queued: 'publicLinkPhaseQueued',
+  launching: 'publicLinkPhaseLaunching',
+  waiting_for_tunnel: 'publicLinkPhaseWaitingForTunnel',
+  ready: 'publicLinkPhaseReady',
+  failed: 'publicLinkPhaseFailed',
+};
+
+const ERROR_MESSAGE_KEYS: Record<string, string> = {
+  PUBLIC_LINK_START_TIMEOUT: 'publicLinkErrorTimeout',
+  PUBLIC_LINK_CLOUDFLARED_MISSING: 'publicLinkErrorCloudflaredMissing',
+  PUBLIC_LINK_SCRIPT_MISSING: 'publicLinkErrorScriptMissing',
+  PUBLIC_LINK_POWERSHELL_MISSING: 'publicLinkErrorPowershellMissing',
+  PUBLIC_LINK_OUTPUT_INVALID: 'publicLinkErrorOutputInvalid',
+  PUBLIC_LINK_OPS_DISABLED: 'publicLinkErrorOpsDisabled',
+  PUBLIC_LINK_START_FAILED: 'publicLinkErrorStartFailed',
+};
 
 const EMPTY_STATUS: PublicLinkStatus = {
   running: false,
@@ -29,22 +48,65 @@ export function PublicLinkDialog({ isOpen, onClose }: PublicLinkDialogProps) {
   const [acknowledged, setAcknowledged] = useState(false);
   const [status, setStatus] = useState<PublicLinkStatus>(EMPTY_STATUS);
   const [loading, setLoading] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const eventsControllerRef = useRef<AbortController | null>(null);
+  const startEpochRef = useRef(0);
 
   const stopEventsStream = useCallback(() => {
     eventsControllerRef.current?.abort();
     eventsControllerRef.current = null;
   }, []);
 
+  const errorTextFor = useCallback((errorInfo: PublicLinkStatus['error'] | null | undefined): string => {
+    const key = errorInfo?.code ? ERROR_MESSAGE_KEYS[errorInfo.code] : undefined;
+    if (key) return t(key);
+    return errorInfo?.message || t('publicLinkStartFailed');
+  }, [t]);
+
+  const subscribeToEvents = useCallback(async (epoch: number) => {
+    stopEventsStream();
+    const controller = new AbortController();
+    eventsControllerRef.current = controller;
+    try {
+      for await (const event of publicLinkAPI.events({ signal: controller.signal })) {
+        if (startEpochRef.current !== epoch) break;
+        setStatus(event.data);
+        if (event.type === 'error' || event.data.error) {
+          setError(errorTextFor(event.data.error));
+          break;
+        }
+        if (event.type === 'ready' || event.data.running || !event.data.starting) {
+          break;
+        }
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      const code = typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
+      const mappedKey = ERROR_MESSAGE_KEYS[code];
+      setError(mappedKey ? t(mappedKey) : err instanceof Error ? err.message : t('publicLinkStartFailed'));
+    } finally {
+      if (eventsControllerRef.current === controller) {
+        eventsControllerRef.current = null;
+      }
+    }
+  }, [errorTextFor, stopEventsStream, t]);
+
   useEffect(() => {
     if (!isOpen) return;
 
     let cancelled = false;
+    const epoch = startEpochRef.current;
     setError(null);
     publicLinkAPI.getStatus()
       .then((nextStatus) => {
-        if (!cancelled) setStatus((current) => (current.running ? current : nextStatus));
+        if (cancelled) return;
+        setStatus((current) => (current.running ? current : nextStatus));
+        if (nextStatus.starting && !nextStatus.running && startEpochRef.current === epoch) {
+          void subscribeToEvents(epoch);
+        }
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -52,54 +114,77 @@ export function PublicLinkDialog({ isOpen, onClose }: PublicLinkDialogProps) {
         setError(message);
       });
 
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+
     return () => {
       cancelled = true;
+      document.removeEventListener('keydown', handleKeyDown);
       stopEventsStream();
     };
-  }, [isOpen, stopEventsStream, t]);
+  }, [isOpen, onClose, stopEventsStream, subscribeToEvents, t]);
 
   if (!isOpen) return null;
 
   const oneTimeCode = status.oneTimeCode ?? status.one_time_code ?? null;
   const expiresAt = status.expiresAt ?? status.expires_at ?? null;
+  const generating = status.starting || (loading && !status.running);
+  const phaseKey = status.phase ? PHASE_MESSAGE_KEYS[status.phase] : undefined;
+  const progressText = phaseKey ? t(phaseKey) : t('publicLinkProgressWaiting');
+  const statusErrorKey = status.error?.code ? ERROR_MESSAGE_KEYS[status.error.code] : undefined;
+  const statusErrorText = status.error
+    ? (statusErrorKey ? t(statusErrorKey) : status.error.message)
+    : null;
+  const errorText = error ?? statusErrorText;
 
   async function handleStart() {
     if (!acknowledged) return;
     stopEventsStream();
+    const epoch = ++startEpochRef.current;
     setLoading(true);
     setError(null);
     try {
       const nextStatus = await publicLinkAPI.start({ acceptRisk: true });
-      setStatus(nextStatus);
-      if (!nextStatus.starting) {
-        if (nextStatus.error) setError(nextStatus.error.message);
+      if (startEpochRef.current !== epoch) {
+        if (nextStatus.starting || nextStatus.running) {
+          try {
+            const stopped = await publicLinkAPI.stop();
+            setStatus(stopped);
+          } catch (stopErr) {
+            setStatus(nextStatus);
+            setError(stopErr instanceof Error ? stopErr.message : t('publicLinkStopFailed'));
+          }
+        }
         return;
       }
-
-      const controller = new AbortController();
-      eventsControllerRef.current = controller;
-      for await (const event of publicLinkAPI.events({ signal: controller.signal })) {
-        setStatus(event.data);
-        if (event.type === 'error' || event.data.error) {
-          setError(event.data.error?.message ?? t('publicLinkStartFailed'));
-          break;
-        }
-        if (event.type === 'ready' || event.data.running) {
-          break;
-        }
+      setStatus(nextStatus);
+      if (!nextStatus.starting) {
+        if (nextStatus.error) setError(errorTextFor(nextStatus.error));
+        return;
       }
+      await subscribeToEvents(epoch);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
-      setError(err instanceof Error ? err.message : t('publicLinkStartFailed'));
+      const code = typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
+      const mappedKey = ERROR_MESSAGE_KEYS[code];
+      setError(mappedKey ? t(mappedKey) : err instanceof Error ? err.message : t('publicLinkStartFailed'));
     } finally {
-      eventsControllerRef.current = null;
       setLoading(false);
     }
   }
 
   async function handleStop() {
+    if (stopping) return;
+    startEpochRef.current += 1;
     stopEventsStream();
-    setLoading(true);
+    setStopping(true);
     setError(null);
     try {
       const nextStatus = await publicLinkAPI.stop();
@@ -107,7 +192,7 @@ export function PublicLinkDialog({ isOpen, onClose }: PublicLinkDialogProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : t('publicLinkStopFailed'));
     } finally {
-      setLoading(false);
+      setStopping(false);
     }
   }
 
@@ -123,7 +208,7 @@ export function PublicLinkDialog({ isOpen, onClose }: PublicLinkDialogProps) {
         role="dialog"
         aria-modal="true"
         aria-label={t('publicLinkTitle')}
-        className="relative z-[181] w-full max-w-[480px] rounded-[8px] border border-white/[0.1] bg-[var(--color-ether-surface)] p-5 shadow-[0_22px_80px_rgba(0,0,0,0.45)]"
+        className="relative z-[181] max-h-[90dvh] w-full max-w-[480px] overflow-y-auto rounded-2xl border border-white/[0.1] bg-[var(--color-ether-panel)] p-6 shadow-[0_22px_80px_rgba(0,0,0,0.55)] backdrop-blur-md"
       >
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
@@ -136,7 +221,7 @@ export function PublicLinkDialog({ isOpen, onClose }: PublicLinkDialogProps) {
           </div>
           <button
             type="button"
-            className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--color-secondary)] transition hover:bg-white/[0.06] hover:text-[var(--color-primary)]"
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[var(--color-secondary)] transition-colors hover:bg-white/[0.06] hover:text-[var(--color-primary)]"
             aria-label={t('publicLinkClose')}
             onClick={onClose}
           >
@@ -144,26 +229,38 @@ export function PublicLinkDialog({ isOpen, onClose }: PublicLinkDialogProps) {
           </button>
         </div>
 
-        <div className="rounded-[8px] border border-[var(--color-amber)]/25 bg-[var(--color-amber)]/10 p-3 text-sm text-[var(--color-primary)]">
-          {t('publicLinkRiskBody')}
+        <div className="space-y-3 border-y border-white/[0.08] py-4">
+          <p className="border-l-2 border-[var(--color-amber)]/65 pl-3 text-sm leading-relaxed text-[var(--color-primary)]">
+            {t('publicLinkRiskBody')}
+          </p>
+          <p className="text-xs leading-relaxed text-[var(--color-secondary)]">
+            {t('publicLinkPrerequisites')}
+          </p>
         </div>
 
-        <div className="mt-3 rounded-[8px] border border-white/[0.08] bg-white/[0.04] p-3 text-xs leading-relaxed text-[var(--color-secondary)]">
-          {t('publicLinkPrerequisites')}
-        </div>
-
-        <label className="mt-4 flex items-start gap-3 text-sm text-[var(--color-secondary)]">
+        <label className="mt-4 flex cursor-pointer items-start gap-3 text-sm text-[var(--color-secondary)]">
           <input
             type="checkbox"
-            className="mt-1"
+            className="li-gold-checkbox mt-0.5 shrink-0 cursor-pointer"
             checked={acknowledged}
             onChange={(event) => setAcknowledged(event.currentTarget.checked)}
           />
           <span>{t('publicLinkRiskAck')}</span>
         </label>
 
+        {/* This dialog is the quick temporary entry; point at the long-term pairing page. */}
+        <Link
+          to="/maintenance/host-agent"
+          onClick={onClose}
+          data-testid="public-link-long-term-link"
+          className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-2.5 text-sm text-[var(--color-secondary)] transition-colors hover:border-[var(--color-cyan)]/30 hover:text-[var(--color-primary)]"
+        >
+          <span>{t('publicLinkLongTermHint')}</span>
+          <span className="material-symbols-outlined text-[16px]" aria-hidden="true">chevron_right</span>
+        </Link>
+
         {status.tunnelUrl && (
-          <div className="mt-4 rounded-[8px] border border-[var(--color-green)]/25 bg-[var(--color-green)]/10 p-3">
+          <div className="mt-4 border-t border-[var(--color-green)]/25 pt-4">
             <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--color-green)]">
               {t('publicLinkReady')}
             </p>
@@ -181,11 +278,11 @@ export function PublicLinkDialog({ isOpen, onClose }: PublicLinkDialogProps) {
               <img
                 src={status.qrDataUrl}
                 alt={t('publicLinkQrAlt')}
-                className="mx-auto mt-3 h-48 w-48 rounded border border-[var(--color-green)]/20"
+                className="mx-auto mt-3 h-48 w-48 rounded-xl border border-[var(--color-green)]/20"
               />
             )}
             {(oneTimeCode || expiresAt) && (
-              <dl className="mt-3 grid gap-2 rounded-[8px] border border-white/[0.08] bg-black/15 p-3 text-xs">
+              <dl className="mt-3 grid gap-2 border-t border-white/[0.06] pt-3 text-xs">
                 {oneTimeCode && (
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <dt className="text-[var(--color-secondary)]">{t('publicLinkOneTimeCode')}</dt>
@@ -203,28 +300,20 @@ export function PublicLinkDialog({ isOpen, onClose }: PublicLinkDialogProps) {
           </div>
         )}
 
-        {(status.starting || (loading && !status.running)) && (
-          <div className="mt-4 rounded-[8px] border border-[var(--color-cyan)]/25 bg-[var(--color-cyan)]/10 p-3">
+        {generating && (
+          <div className="mt-4 border-t border-[var(--color-cyan)]/25 pt-4">
             <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--color-cyan)]">
               {t('publicLinkProgressTitle')}
             </p>
-            <p className="mt-2 text-sm text-[var(--color-primary)]">
-              {status.message || t('publicLinkProgressWaiting')}
+            <p className="mt-2 text-sm text-[var(--color-primary)]" data-testid="public-link-progress-text">
+              {progressText}
             </p>
           </div>
         )}
 
-        {status.warnings.length > 0 && (
-          <ul className="mt-4 space-y-2 text-xs text-[var(--color-muted)]">
-            {status.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
-            ))}
-          </ul>
-        )}
-
-        {error && (
-          <p className="mt-4 rounded-[8px] border border-[var(--color-coral)]/25 bg-[var(--color-coral)]/10 p-3 text-sm text-[var(--color-coral)]">
-            {error}
+        {errorText && (
+          <p className="mt-4 border-l-2 border-[var(--color-coral)]/70 pl-3 text-sm text-[var(--color-coral)]" data-testid="public-link-error">
+            {errorText}
           </p>
         )}
 
@@ -241,18 +330,28 @@ export function PublicLinkDialog({ isOpen, onClose }: PublicLinkDialogProps) {
               type="button"
               className="rounded-full border border-[var(--color-coral)]/35 px-4 py-2 text-sm font-medium text-[var(--color-coral)] transition hover:bg-[var(--color-coral)]/10 disabled:opacity-50"
               onClick={handleStop}
-              disabled={loading}
+              disabled={stopping}
             >
-              {loading ? t('publicLinkStopping') : t('publicLinkStop')}
+              {stopping ? t('publicLinkStopping') : t('publicLinkStop')}
+            </button>
+          ) : generating ? (
+            <button
+              type="button"
+              data-testid="public-link-cancel-generating"
+              className="rounded-full border border-[var(--color-coral)]/35 px-4 py-2 text-sm font-medium text-[var(--color-coral)] transition hover:bg-[var(--color-coral)]/10 disabled:opacity-50"
+              onClick={handleStop}
+              disabled={stopping}
+            >
+              {stopping ? t('publicLinkStopping') : t('publicLinkCancelGenerating')}
             </button>
           ) : (
             <button
               type="button"
               className="rounded-full border border-[var(--color-gold)]/35 bg-[var(--color-gold)]/10 px-4 py-2 text-sm font-medium text-[var(--color-gold)] transition hover:bg-[var(--color-gold)]/15 disabled:cursor-not-allowed disabled:opacity-50"
               onClick={handleStart}
-              disabled={!acknowledged || loading || status.starting}
+              disabled={!acknowledged || loading || stopping || status.starting}
             >
-              {loading || status.starting ? t('publicLinkGenerating') : t('publicLinkGenerate')}
+              {t('publicLinkGenerate')}
             </button>
           )}
         </div>

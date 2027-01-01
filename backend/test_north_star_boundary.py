@@ -31,13 +31,22 @@ FORBIDDEN_LLM_MODULES = {
     "litellm",
     "llama_cpp",
     "google.generativeai",
+    "google.genai",
     "vertexai",
     "transformers",
+    "orbit",
 }
+
+FORBIDDEN_RUNTIME_CLI_TOKENS = frozenset({"codex", "claude"})
 
 _REASON = (
     "GUI is presentation-only and must never call an LLM directly; route through "
     "the backend-mediated host-agent handoff interface (CHARTER north-star APEX)."
+)
+
+_RUNTIME_REASON = (
+    "GUI backend must remain runtime-neutral and never embed hardcoded external "
+    "agent runtime subprocess commands (codex/claude)."
 )
 
 
@@ -57,7 +66,9 @@ def _forbidden_reason(module: str | None) -> str | None:
         return None
     top = module.split(".")[0]
     for forbidden in FORBIDDEN_LLM_MODULES:
-        if module == forbidden or top == forbidden.split(".")[0]:
+        if module == forbidden or module.startswith(f"{forbidden}.") or (
+            "." not in forbidden and top == forbidden
+        ):
             return _REASON
     return None
 
@@ -83,6 +94,13 @@ def test_backend_does_not_call_llm_directly() -> None:
                 if reason:
                     violations.append(
                         f"{relative_path}:{line}: from {node.module} import ... - {reason}"
+                    )
+
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                token = node.value.strip().lower()
+                if token in FORBIDDEN_RUNTIME_CLI_TOKENS:
+                    violations.append(
+                        f"{relative_path}:{line}: literal {node.value!r} - {_RUNTIME_REASON}"
                     )
 
     assert not violations, "North-star boundary violations found:\n" + "\n".join(violations)

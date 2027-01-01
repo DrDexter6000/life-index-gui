@@ -1,20 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import Archives from './Archives';
 
 const mockUseArchivesDashboard = vi.fn();
-const mockNavigate = vi.fn();
 
 vi.mock('@/hooks/useArchivesDashboard', () => ({
   useArchivesDashboard: (month: string, top: number) => mockUseArchivesDashboard(month, top),
+  useArchivesBrief: () => ({ data: undefined, isLoading: false, isError: false }),
+  useArchivesHeatmap: () => ({ data: undefined, isLoading: false, isError: false }),
 }));
-
-vi.mock('react-router', async () => {
-  const actual = await vi.importActual<typeof import('react-router')>('react-router');
-  return { ...actual, useNavigate: () => mockNavigate };
-});
 
 vi.mock('@/hooks/useTranslation', () => ({
   useTranslation: () => ({
@@ -31,8 +27,10 @@ vi.mock('@/hooks/useTranslation', () => ({
       previousMonth: 'Previous month', nextMonth: 'Next month', operationsPortal: 'Operations',
       operationsPortalEn: 'Operations', portalImportTitle: 'Import Data', portalImportEn: 'Import',
       portalImportDesc: 'Import', portalMaintenanceTitle: 'Health Center', portalMaintenanceEn: 'Health Center',
-      portalMaintenanceDesc: 'Health', portalEntitiesTitle: 'Entity Graph', portalEntitiesEn: 'Entity Graph',
-      portalEntitiesDesc: 'Entities', portalIndexDiagTitle: 'Index Diagnostics', portalIndexDiagEn: 'Index Diagnostics',
+      portalMaintenanceDesc: 'Health', diagnosticCenter: 'Diagnostic Center',
+      portalHostAgentTitle: 'Host Agent & Remote Pair', portalEntitiesTitle: 'Entity Graph',
+      portalEntitiesEn: 'Entity Graph', portalEntitiesDesc: 'Entities',
+      portalIndexDiagTitle: 'Index Diagnostics', portalIndexDiagEn: 'Index Diagnostics',
       portalIndexDiagDesc: 'Indexes', monthName_7: 'July', monthName_6: 'June',
     }[key] ?? key),
   }),
@@ -68,14 +66,12 @@ beforeEach(() => {
 
 describe('Archives operations entrypoints', () => {
   it.each([
-    ['Import Data', '/import'],
-    ['Health Center', '/maintenance'],
+    ['Diagnostic Center', '/maintenance/health'],
+    ['Host Agent & Remote Pair', '/maintenance/host-agent'],
     ['Entity Graph', '/maintenance/entities'],
-    ['Index Diagnostics', '/maintenance/index'],
-  ])('keeps %s reachable at %s', (label, path) => {
+  ])('keeps %s reachable as a semantic link to %s', (label, path) => {
     renderArchives();
-    fireEvent.click(screen.getAllByText(label)[0].closest('button')!);
-    expect(mockNavigate).toHaveBeenCalledWith(path);
+    expect(screen.getAllByText(label)[0].closest('a')).toHaveAttribute('href', path);
   });
 
   it('always presents the Panel even when the dashboard provider is unavailable', () => {

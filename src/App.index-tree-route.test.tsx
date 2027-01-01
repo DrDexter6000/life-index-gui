@@ -45,21 +45,13 @@ vi.mock('@/app/routes/HealthCenter', () => ({
   __esModule: true,
   default: () => <div>HealthCenter</div>,
 }));
-vi.mock('@/app/routes/EntityGraph', () => ({
+vi.mock('@/app/routes/EntityGraphPlaceholder', () => ({
   __esModule: true,
-  default: () => <div>EntityGraph</div>,
-}));
-vi.mock('@/app/routes/EntityProfile', () => ({
-  __esModule: true,
-  default: () => <div>EntityProfile</div>,
+  default: () => <div>EntityGraphPlaceholder</div>,
 }));
 vi.mock('@/app/routes/IndexDiagnostics', () => ({
   __esModule: true,
   default: () => <div>IndexDiagnostics</div>,
-}));
-vi.mock('@/app/routes/ImportWorkflow', () => ({
-  __esModule: true,
-  default: () => <div>ImportWorkflow</div>,
 }));
 vi.mock('@/app/routes/PublicLinkExchange', () => ({
   __esModule: true,

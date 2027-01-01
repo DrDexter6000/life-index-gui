@@ -22,16 +22,7 @@ unimplemented until its named phase lands with evidence.
 
 **CURRENT — production route:** GUI frontend → GUI backend/BFF → direct CLI/Core contracts. The GUI does not depend on Gateway.
 
-**CURRENT — reference bridge:** The GUI repository owns the reference Host Agent bridge; it remains outside Core and exposes the handoff contract documented in `docs/HOST_AGENT_HANDOFF.md`.
-
-**CURRENT — D2 Package C3 correction:** Strict schema/stream semantics, the GUI
-relay split, and the named Codex CLI adapter are accepted in the current GUI
-contract. Each Codex request uses a unique run directory as both subprocess cwd
-and `-C` root, the exact supported version/login/freshness preflight, and
-configured query/metadata SHA-256 rechecks. Codex `0.144.1` completed
-same-machine isolated real model/network/generated-schema and grounded
-acceptance. A future Codex version, authentication mode, or permission-contract
-change requires a new compatibility review.
+**CURRENT — co-located default Orbit Companion (`orbit/`):** The repository ships a self-contained, zero-L1-access Python/FastAPI companion daemon under `orbit/` (`127.0.0.1:8791`) strictly decoupled from `backend/` (AST-enforced: `backend/` must never import `orbit/`). It talks to GUI exclusively over the public HTTP/SSE wire contract in `docs/HOST_AGENT_HANDOFF.md` and to Life Index exclusively over a persistent read-only `life-index` MCP / CLI channel (strict allowlist excluding write tools). Users may run the built-in `orbit/` companion out of the box or point `LIFE_INDEX_HOST_AGENT_URL` at any external Host Agent harness that implements `docs/HOST_AGENT_HANDOFF.md`.
 
 **CURRENT — D3 deterministic GUI core:** Archives uses deterministic
 health/aggregate/Index Tree contracts; an explicit metadata proposal request
@@ -41,39 +32,22 @@ and safe evidence navigation are retained, and journal editing stays in detail
 context through the existing write authority. The D3 product DoD is accepted
 as `GO`.
 
-**CURRENT — D4 corrected GO/accepted:** The accepted runtime includes the direct
-GUI → CLI/Core production route plus the optional exact-three generic MCP
-projection for Host Agent/Codex (`health`, `journal.get`, and `search`). MCP is
-not a GUI route dependency, and the GUI does not migrate to it.
+**CURRENT — D4/D5 MCP & transport posture:** The accepted runtime includes the direct
+GUI → CLI/Core production route plus the optional 6-tool generic MCP projection
+(`tools.mcp_projection`: `health`, `search`, `journal_get`, `attachment_inspect`,
+`brief`, `fragment_add`) for Host Agents and the `orbit/` companion. GUI `backend/`
+itself does not depend on MCP, and the original newline-JSON-RPC D5 transport
+remains Human-Owner **DEFERRED / NOT NECESSARY NOW**.
 
-**CURRENT — D5 transport disposition:** The original newline-JSON-RPC second
-transport is Human-Owner **DEFERRED / NOT NECESSARY NOW** absent a named non-MCP
-consumer or verified MCP incompatibility.
+**CURRENT — GUI 1.0 architecture on CLI `v2.1.0+`:**
+- **Backend feature-sliced BFF**: `backend/features/{system,capture,reader,media,search,brief,ask,public_link}` and shared `backend/core/*` expose stateless `/api/v1/*` and `/api/ask/*` routes directly over the frozen `life-index` CLI `v2.1.0+` JSON contract (`docs/GUI_2_0_CONTRACT.md`). Sibling feature routers never cross-import each other, and `backend/test_l1_boundary.py` enforces zero direct L1 user-data reads/writes, zero embedded LLM SDK imports, and zero hardcoded runtime CLI commands.
+- **Dual-track capture & lossless photo preservation**: The Core defaults to idempotent Fragment capture (`POST /api/v1/fragments` with locked `source_message_id` / `expressed_at` retry and zero-photo-loss `unapplied_attachments_count > 0` / `E0206` recovery) and switches dynamically to Save-First structured Journal capture (`POST /api/v1/journals` → `/journal/*?review=1`) when structured metadata is supplied. Browser uploads preserve lossless original bytes and full EXIF metadata; `/api/v1/media/*` serves fast CLI-derived previews and on-demand read-only EXIF inspection.
+- **Reader-first surfaces & Scheme C Star-Loom UI**: Journal Detail routes by `entry_kind` (`journal` / `fragment` / `digest`), preserves strict 3-state backlinks (`loaded` / `empty` / `index_missing` without coercing `null`), supports Digest `related_entries` optimistic concurrency (`E0903`), and renders all surfaces through the shared Scheme C primitives (`src/components/surface/Surface.tsx`) inside a fixed App-Shell scroll container (`src/lib/scroll-container.ts`) with stale-chunk auto-recovery (`src/lib/lazy-route.ts`).
+- **Orbit AI+ & channel-isolated remote access**: Orbit AI+ streams via `/api/ask/health` and `/api/ask/stream` with batched citation resolution (`POST /api/v1/reader/batch-get`). Desktop `/maintenance/host-agent` configures the external host-agent URL; remote phone access in v1.0 is the temporary `cloudflared` Quick Tunnel public link (`npm run remote-link:start`, one-time-code session cookie), while long-term Tailscale Serve / Custom HTTPS pairing and session revocation stay planned — `POST /api/v1/remote/pair` fails closed with `501 REMOTE_PAIRING_PLANNED` until the v1.1 unified `RemoteSession` (`M1.1-ARCH ARCH-2`); remote listeners enforce `HttpOnly/Secure/SameSite=Lax` session cookies and fail closed on local control routes and remote local-path writes.
 
-**CURRENT — source and shipped-state boundary:** The GUI remains pre-1.0; see
-[`docs/VERSIONING.md`](./VERSIONING.md). The bounded 0.5.1 friction package
-exists in source. Actual shipped state must be verified from `package.json`,
-`CHANGELOG.md`, and the public tag/release rather than frozen phase prose. The
-CLI retains all Life Index data and write authority, direct L1 access remains
-forbidden, and the runtime-neutral Host Agent handoff contract is shared by
-supported external runtimes, including Codex and Hermes. Life Index owns only
-detect, invoke, and report integration; it does not own Runtime installation,
-upgrade, repair, persistent configuration, or credentials. GUI AI+ is ready
-only when structured Host health reports `running=true`, `ready=true`, and
-`degraded=false`; reference bridge reachability is reported separately and
-never proves external Host or AI+ readiness.
+**CURRENT — source and shipped-state boundary:** Package version source of truth is `package.json`; actual shipped state must be verified from `package.json`, `CHANGELOG.md`, and the public tag/release rather than frozen phase prose (see [`docs/VERSIONING.md`](./VERSIONING.md)). The CLI retains all Life Index data and write authority, direct L1 access remains forbidden, and the runtime-neutral Host Agent handoff contract is shared by supported external runtimes. Life Index owns only detect, invoke, and report integration; it does not own Runtime installation, upgrade, repair, persistent configuration, or credentials. GUI Orbit AI+ is ready only when structured Host health reports `running=true`, `ready=true`, and `degraded=false`; reference bridge reachability is reported separately and never proves external Host or AI+ readiness.
 
-**CURRENT D3 boundary:** A GUI-owned dashboard provider
-may compose canonical contracts transiently, but it is not a Core dashboard
-command, durable cache, L1 data path, or domain-intelligence layer. This public
-architecture records only the current status and boundary.
-
-The current Archives Panel uses the stateless `gui.dashboard.v1` view model
-(`GET /api/dashboard`) and the direct CLI/Core route. Its source composition is
-health, three validated `aggregate` reads (selected-month entry/day and the
-host-local today range), and one canonical `index-tree discover` read. The CLI
-discover command performs freshness ensure internally; the GUI does not add a
-second ensure call or fall back to diagnostic nodes/lens/shadow surfaces.
+**CURRENT Panel composition:** The Archives Panel composes `brief.v1` (`GET /api/v1/brief?view=day`), monthly daily-activity heatmaps (`GET /api/v1/brief/heatmap?month=YYYY-MM`), and deterministic dashboard metrics/facets (`GET /api/dashboard`) transiently without any local cache or domain intelligence. Planned extensions (Historical Photo Import Workbench, Entity Graph visualization, and Orbit Studio narrative experiences) live as read-only blueprints under `/studio` until dedicated workpacks unlock them.
 
 **Shared program sequence:** The D4/D5 states above are one shared formal
 program sequence, not separate GUI phase tracks. The optional MCP projection
@@ -97,15 +71,12 @@ AGPL-3.0-only distribution is [Life Index CLI inline ADR-005](https://github.com
 
 The GUI provides these durable surface groups:
 
-- daily writing and full-entry editing flows;
-- journal reading, deterministic keyword search, Host Agent handoff, and
-  attachment access;
-- archive dashboards and maintenance views for health, index diagnostics,
-  entity graph review, and index-tree diagnostics;
-- an active `/import` historical-photo review workbench mediated by the
-  backend and canonical CLI import contracts;
-- future advanced memory surfaces only after the CLI exposes stable contracts
-  for the underlying capability.
+- **The Core (`/`, `/home`)**: Game-cover Star-Loom Hero entrance, dual-track Fragment / structured Journal capture, lossless photo upload, and full-entry editing;
+- **Recall (`/recall`)**: deterministic keyword/date/kind search plus Orbit AI+ grounded-query streaming handoff with batched citations;
+- **Panel (`/archives`)**: Living Brief (`brief.v1` On This Day + 7-Day Digest Pulse), Monthly Weave calendar heatmap, Top-N facets, frameless Archive Workbenches, Orbit Studio preview, and Vault & System footer;
+- **Journal Detail (`/journal/*`)**: magazine-style reader routed by `entry_kind` (`journal` / `fragment` / `digest`), 3-state logical backlinks, Save-First review confirmation, fast media preview + on-demand EXIF Lightbox;
+- **Orbit Studio (`/studio`, `/studio/:moduleId`)**: extensible catalog and honest blueprints for future narrative modules and workbenches;
+- **Diagnostic Center (`/maintenance/*`)**: Health, Index Diagnostics, Chronicle Index Tree, Entity Graph placeholder, and Desktop-only Orbit AI+ & Remote Access control plane (`/maintenance/host-agent`, with long-term pairing planned for v1.1).
 
 Future capability direction belongs in product planning outside the public
 active SSOT. This architecture records only stable product structure and
@@ -127,18 +98,18 @@ The frontend is a React/Vite application. Exact package versions live in
 
 Core routes and surfaces:
 
-- The Core: write, recent entries, and full-entry edit handoff.
-- Recall: deterministic keyword search plus Host Agent grounded-query handoff.
-- Archives: dashboard and entry points into maintenance/import surfaces.
-- Journal Detail: CLI-mediated journal content and attachment links.
-- Import: an active historical-photo review workbench; browser state remains
-  presentation-only.
-- Health, Index Diagnostics, Entity Graph, and Index Tree Diagnostics:
-  maintenance and review surfaces backed by stable CLI envelopes.
+- **The Core (`/`, `/home`)**: Hero cover ritual, dual-track Fragment/Journal capture, lossless photo upload, and full-entry edit handoff.
+- **Recall (`/recall`)**: deterministic keyword/date/entry-kind search plus Orbit AI+ grounded-query streaming handoff.
+- **Panel (`/archives`)**: Living Brief (`brief.v1`), Monthly Weave heatmap, Top-N facets, frameless Archive Workbenches, Orbit Studio showcase, and Vault & System colophon.
+- **Journal Detail (`/journal/*`)**: CLI-mediated `journal` / `fragment` / `digest` reader, 3-state backlinks, and preview + on-demand EXIF Lightbox.
+- **Orbit Studio (`/studio`) & Diagnostic Center (`/maintenance/*`)**: blueprint catalog, Health, Index Diagnostics, Index Tree, and Desktop Orbit AI+ / Remote Access control plane.
 
-Frontend state is UI state. Browser storage can remember preferences or drafts
-when product-approved, but it must not become a private durable source of truth
-for Life Index data.
+Frontend state is UI state. Browser storage remembers user preferences and
+in-flight capture snapshots (including idempotency keys and pending photo blobs
+for safe retry), but it never becomes a durable source of truth for Life Index
+data. All route scrolling runs inside `#main-content.li-main-shell` so mobile
+browser toolbars never shift the fixed Star-Loom stage, and `src/lib/lazy-route.ts`
+handles single-shot stale-chunk recovery across builds.
 
 ## Backend
 
@@ -156,12 +127,9 @@ Backend responsibilities:
 - enforce GUI-side limits only on already-returned CLI payloads;
 - hold transient request state only when needed to bridge CLI command shapes.
 
-For `/import`, the production route remains GUI → backend → CLI. The CLI import
-ledger is the sole durable authority for the review queue, batches, and
-rollback/recovery state. The backend may retain only a transient source-root
-mapping needed to invoke CLI commands; after restart the user must explicitly
-rebind and validate that local path. Browser state never becomes import
-authority.
+For any future workbench (including historical-photo import), the production
+route remains GUI → backend → CLI, with the CLI owning all durable state and
+ledgers. Browser state never becomes durable authority.
 
 Backend routes must not directly open, read, write, stat, serve, scan, or query
 Life Index user-data files, SQLite caches, attachments, index files, entity

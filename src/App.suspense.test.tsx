@@ -30,11 +30,8 @@ vi.mock('@/components/layout/TopNavBar', () => ({
 vi.mock('@/components/layout/BottomNavBar', () => ({
   BottomNavBar: () => <div data-testid="bottom-nav" />,
 }));
-vi.mock('@/components/layout/VideoBackground', () => ({
-  VideoBackground: () => <div data-testid="video-bg" />,
-}));
-vi.mock('@/components/layout/ParticleCanvas', () => ({
-  ParticleCanvas: () => <div data-testid="particle-canvas" />,
+vi.mock('@/components/layout/StarLoomBackground', () => ({
+  StarLoomBackground: () => <div data-testid="starloom-bg" />,
 }));
 vi.mock('@/components/layout/HeroIntro', () => ({
   HeroIntro: () => null,
@@ -42,8 +39,8 @@ vi.mock('@/components/layout/HeroIntro', () => ({
 vi.mock('@/components/layout/GlobalOverlay', () => ({
   GlobalOverlay: () => null,
 }));
-vi.mock('@/components/celestial/FAB', () => ({
-  FAB: () => null,
+vi.mock('@/components/layout/StarDustLayer', () => ({
+  StarDustLayer: () => null,
 }));
 vi.mock('@/components/celestial/CelestialLoader', () => ({
   PageLoader: () => <div data-testid="route-loader">loading</div>,

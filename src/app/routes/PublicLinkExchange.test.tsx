@@ -1,5 +1,5 @@
 import { describe, expect, it, afterEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import PublicLinkExchange from './PublicLinkExchange';
 
@@ -53,22 +53,36 @@ describe('PublicLinkExchange', () => {
     });
   });
 
-  it('removes the code from the URL and shows the exchange error on failure', async () => {
-    mocks.publicLinkAPI.exchange.mockRejectedValue(new Error('Code expired'));
+  it('takes the code out of the URL, explains a refused one, and accepts another by hand', async () => {
+    mocks.publicLinkAPI.exchange.mockRejectedValueOnce(
+      Object.assign(new Error('Code is missing, wrong, expired, or already used.'), { code: 'PUBLIC_LINK_CODE_INVALID' }),
+    );
 
     renderAt('/link?code=expired');
 
     await waitFor(() => {
       expect(mocks.publicLinkAPI.exchange).toHaveBeenCalledWith({ code: 'expired' });
     });
-    expect(await screen.findByText('Code expired')).toBeInTheDocument();
-    expect(screen.getByTestId('current-location')).toHaveTextContent('/link');
+    expect(await screen.findByRole('alert')).toHaveTextContent('这个码不对、已过期，或已经用过');
+    expect(screen.getByTestId('current-location')).toHaveTextContent(/^\/link$/);
+
+    mocks.publicLinkAPI.exchange.mockResolvedValue({ redirectTo: '/' });
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: ' fresh-code ' } });
+    fireEvent.click(screen.getByRole('button', { name: '连接' }));
+    await waitFor(() => expect(screen.getByTestId('current-location')).toHaveTextContent(/^\/$/));
+    expect(mocks.publicLinkAPI.exchange).toHaveBeenLastCalledWith({ code: 'fresh-code' });
+  });
+
+  it('does not blame the code when the computer cannot be reached', async () => {
+    mocks.publicLinkAPI.exchange.mockRejectedValue(Object.assign(new Error('Failed to fetch'), { code: 'HTTP_ERROR' }));
+    renderAt('/link?code=abc123');
+    expect(await screen.findByRole('alert')).toHaveTextContent('网络连接失败');
   });
 
   it('does not exchange when the URL has no code', async () => {
     renderAt('/link');
 
-    expect(await screen.findByText(/未找到访问码|No access code/i)).toBeInTheDocument();
+    expect(await screen.findByText(/请输入一次性码/)).toBeInTheDocument();
     expect(mocks.publicLinkAPI.exchange).not.toHaveBeenCalled();
     expect(screen.getByTestId('current-location')).toHaveTextContent('/link');
   });

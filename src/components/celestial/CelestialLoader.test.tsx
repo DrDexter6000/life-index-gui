@@ -14,9 +14,11 @@ describe('CelestialLoader', () => {
   it('should render with default props', () => {
     render(<CelestialLoader />);
 
-    // Should render the loader container
-    const container = document.querySelector('[class*="flex-col"]');
-    expect(container).toBeInTheDocument();
+    // Renders the L2 Luminous Loom Thread primitive (zero legacy planet-spin classes)
+    const loader = screen.getByTestId('celestial-loader');
+    expect(loader).toHaveClass('li-loom-loader');
+    expect(loader.querySelector('.li-loom-shuttle')).toBeInTheDocument();
+    expect(loader.querySelector('.animate-celestial-outer-spin')).not.toBeInTheDocument();
   });
 
   it('should render with custom text', () => {

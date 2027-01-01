@@ -1,22 +1,20 @@
-import { useCallback, useMemo, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useUIStore } from '@/stores/ui';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useHostAgentCapability } from '@/hooks/useHostAgent';
-import { getStarweaveConnectionState } from '@/lib/health-status';
+import { getOrbitConnectionState } from '@/lib/health-status';
+import { LiquidPill } from '@/components/celestial/LiquidPill';
+import { useSlidingIndicator } from '@/components/celestial/SlidingCapsuleTabs';
 import { MobileMenu, type NavItem, type NavItemRenderState, getMobileLinkStyle, getMobileCnStyle, getMobileEnStyle, getActiveDotStyle } from './MobileMenu';
 import { PublicLinkDialog } from './PublicLinkDialog';
-import { StarweaveConsole } from './StarweaveConsole';
+import { OrbitConsole } from './OrbitConsole';
 
 const navItems: NavItem[] = [
   { path: '/home', labelKey: 'navHome', cn: '写入', en: 'WRITE' },
   { path: '/recall', labelKey: 'navSearch', cn: '搜索', en: 'SEARCH' },
   { path: '/archives', labelKey: 'navPanel', cn: '面板', en: 'PANEL' },
 ];
-
-const TOP_NAV_BACKGROUND_STYLE = {
-  background: 'var(--color-nav-bg-gradient)',
-} as const satisfies CSSProperties;
 
 const BRAND_GOLD_DOT_STYLE = {
   background: 'var(--color-gold)',
@@ -36,21 +34,8 @@ const DESKTOP_NAV_CAPSULE_STYLE = {
   fontFamily: 'var(--font-control)',
 } as const satisfies CSSProperties;
 
-const DESKTOP_NAV_LINK_ACTIVE_STYLE = {
-  background: 'var(--color-gold-10)',
-} as const satisfies CSSProperties;
-
-const DESKTOP_NAV_LINK_INACTIVE_STYLE = {
-  background: 'transparent',
-} as const satisfies CSSProperties;
-
 const DESKTOP_DIVIDER_STYLE = {
   background: 'var(--color-glass-highlight)',
-} as const satisfies CSSProperties;
-
-const AGENT_DISCONNECTED_DOT_STYLE = {
-  background: 'var(--color-amber)',
-  boxShadow: '0 0 8px var(--color-amber)',
 } as const satisfies CSSProperties;
 
 const AGENT_CHECKING_DOT_STYLE = {
@@ -76,6 +61,12 @@ const isNavPathActive = (path: string, pathname: string) => {
   if (path === '/home') {
     return pathname === '/' || pathname.startsWith('/home');
   }
+  if (path === '/archives') {
+    return pathname.startsWith('/archives')
+      || pathname.startsWith('/studio')
+      || pathname.startsWith('/index-tree')
+      || pathname.startsWith('/maintenance');
+  }
   return pathname.startsWith(path);
 };
 
@@ -88,17 +79,20 @@ export function TopNavBar() {
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileToggleRef = useRef<HTMLButtonElement>(null);
+  const desktopCapsuleRef = useRef<HTMLDivElement>(null);
   const [publicLinkOpen, setPublicLinkOpen] = useState(false);
-  const [starweaveConsoleOpen, setStarweaveConsoleOpen] = useState(false);
-  const { closeMobileMenu, lang, toggleLang, appPhase, setAppPhase, resetHome, setHomeActivated } = useUIStore();
+  const [orbitConsoleOpen, setOrbitConsoleOpen] = useState(false);
+  const { closeMobileMenu, lang, setLang, appPhase, setAppPhase, resetHome, setHomeActivated } = useUIStore();
   const { t } = useTranslation();
   const hostCapability = useHostAgentCapability();
-  const starweaveConnectionState = getStarweaveConnectionState(hostCapability);
-  const starweaveDotStyle = starweaveConnectionState === 'online'
+  const orbitConnectionState = getOrbitConnectionState(hostCapability);
+  // Calm top bar: green while online, muted while checking, and NO dot at all
+  // when offline/unconfigured — the console explains setup once it's opened.
+  const orbitDotStyle = orbitConnectionState === 'online'
     ? AGENT_CONNECTED_DOT_STYLE
-    : starweaveConnectionState === 'checking'
-      ? AGENT_CHECKING_DOT_STYLE
-      : AGENT_DISCONNECTED_DOT_STYLE;
+    : AGENT_CHECKING_DOT_STYLE;
+  const showConnectionDot = orbitConnectionState !== 'offline';
 
   const navItemRenderStates = useMemo<NavItemRenderState[]>(() => navItems.map((item) => {
     const active = isNavPathActive(item.path, location.pathname);
@@ -106,13 +100,15 @@ export function TopNavBar() {
     return {
       item,
       active,
-      desktopLinkStyle: active ? DESKTOP_NAV_LINK_ACTIVE_STYLE : DESKTOP_NAV_LINK_INACTIVE_STYLE,
       mobileLinkStyle: getMobileLinkStyle(active),
       mobileCnStyle: getMobileCnStyle(active),
       mobileEnStyle: getMobileEnStyle(active),
       activeDotStyle: getActiveDotStyle(active),
     };
   }), [location.pathname]);
+
+  const activeDesktopPath = navItemRenderStates.find((entry) => entry.active)?.item.path ?? '';
+  const desktopPillGeom = useSlidingIndicator(desktopCapsuleRef, activeDesktopPath);
 
   const handleMobileMenuToggle = useCallback(() => {
     setMobileMenuOpen((open) => !open);
@@ -124,25 +120,25 @@ export function TopNavBar() {
 
   const handlePublicLinkOpen = useCallback(() => {
     setMobileMenuOpen(false);
-    setStarweaveConsoleOpen(false);
+    setOrbitConsoleOpen(false);
     closeMobileMenu();
     setPublicLinkOpen(true);
   }, [closeMobileMenu]);
 
-  const handleStarweaveToggle = useCallback(() => {
+  const handleOrbitToggle = useCallback(() => {
     setMobileMenuOpen(false);
     closeMobileMenu();
-    setStarweaveConsoleOpen((open) => !open);
+    setOrbitConsoleOpen((open) => !open);
   }, [closeMobileMenu]);
 
-  const handleStarweaveClose = useCallback(() => {
-    setStarweaveConsoleOpen(false);
+  const handleOrbitClose = useCallback(() => {
+    setOrbitConsoleOpen(false);
   }, []);
 
   const handleBrandClick = useCallback((e: ReactMouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();
     setMobileMenuOpen(false);
-    setStarweaveConsoleOpen(false);
+    setOrbitConsoleOpen(false);
     closeMobileMenu();
     setAppPhase('content');
     resetHome();
@@ -154,7 +150,7 @@ export function TopNavBar() {
     if (!path) return;
 
     setMobileMenuOpen(false);
-    setStarweaveConsoleOpen(false);
+    setOrbitConsoleOpen(false);
     closeMobileMenu();
     if (path === '/home') {
       e.preventDefault();
@@ -173,7 +169,6 @@ export function TopNavBar() {
   return (
     <nav
       className="top-nav fixed top-0 left-0 right-0 z-[100] flex justify-center items-center py-5"
-      style={TOP_NAV_BACKGROUND_STYLE}
     >
       <div className="w-full max-w-[1200px] flex justify-between items-center px-6">
         {/* Brand Logo */}
@@ -211,25 +206,29 @@ export function TopNavBar() {
         {/* Desktop Navigation Links - Capsule */}
         <div className="hidden lg:flex items-center gap-3">
           <div
-            className="flex gap-1 items-center rounded-full p-1.5"
+            ref={desktopCapsuleRef}
+            className="relative flex gap-1 items-center rounded-full p-1.5"
             style={DESKTOP_NAV_CAPSULE_STYLE}
             data-testid="desktop-nav-capsule"
           >
-            {navItemRenderStates.map(({ item, active, desktopLinkStyle }) => (
+            <LiquidPill geom={desktopPillGeom} tint="var(--color-gold-10)" />
+            {/* The three main destinations read Chinese first in every language. */}
+            {navItemRenderStates.map(({ item, active }) => (
               <Link
                 key={item.path}
                 to={item.path}
                 data-nav-path={item.path}
-                className={`px-3.5 py-2 text-[0.75rem] font-medium rounded-full transition-all duration-300 flex items-center gap-1 whitespace-nowrap ${
+                data-sliding-active={active ? 'true' : undefined}
+                className={`relative z-10 px-3.5 py-2 text-[0.75rem] font-medium rounded-full transition-colors duration-300 flex items-center gap-1 whitespace-nowrap ${
                   active
                     ? 'text-[var(--color-gold)]'
                     : 'text-[var(--color-muted)] hover:text-[var(--color-primary)]'
                 }`}
-                style={{ ...desktopLinkStyle, fontFamily: 'var(--font-control)', letterSpacing: '0.08em', textTransform: 'uppercase' }}
+                style={{ fontFamily: 'var(--font-control)', letterSpacing: '0.08em', textTransform: 'uppercase' }}
                 onClick={handleNavClick}
               >
                 <span className="font-medium">{item.cn}</span>
-                <span className="text-[var(--text-en-subscript)] opacity-50 ml-0.5" style={{ textTransform: 'uppercase' }}>
+                <span className="text-[var(--text-en-subscript)] opacity-70 ml-0.5" style={{ textTransform: 'uppercase' }}>
                   {item.en}
                 </span>
               </Link>
@@ -242,29 +241,33 @@ export function TopNavBar() {
             <button
               type="button"
               data-testid="smart-capability-status"
-              data-starweave-trigger="true"
+              data-orbit-trigger="true"
+              data-connection-state={orbitConnectionState}
               aria-haspopup="dialog"
-              aria-expanded={starweaveConsoleOpen}
-              className="inline-flex items-center gap-2 rounded-full border border-[var(--color-cyan)]/20 bg-[var(--color-cyan)]/5 px-3.5 py-2.5 text-[0.75rem] font-medium text-[var(--color-cyan)] transition-colors hover:bg-[var(--color-cyan)]/10 hover:border-[var(--color-cyan)]/35"
+              aria-expanded={orbitConsoleOpen}
+              className="inline-flex w-[144px] items-center justify-center gap-2 whitespace-nowrap rounded-full border border-[var(--color-cyan)]/20 bg-[var(--color-cyan)]/5 px-3.5 py-2.5 text-[0.75rem] font-medium text-[var(--color-cyan)] transition-colors hover:bg-[var(--color-cyan)]/10 hover:border-[var(--color-cyan)]/35"
               style={{ ...DESKTOP_NAV_CAPSULE_STYLE, letterSpacing: '0.08em', textTransform: 'uppercase' }}
-              title={t('starweaveTriggerHint')}
-              onClick={handleStarweaveToggle}
+              title={t('orbitTriggerHint')}
+              onClick={handleOrbitToggle}
             >
               <span
-                className="h-1.5 w-1.5 rounded-full"
-                style={starweaveDotStyle}
-                data-testid="smart-capability-dot"
+                className={`h-1.5 w-1.5 shrink-0 rounded-full transition-opacity duration-300 ${
+                  showConnectionDot ? 'opacity-100' : 'opacity-0'
+                }`}
+                style={showConnectionDot ? orbitDotStyle : undefined}
+                aria-hidden="true"
+                data-testid={showConnectionDot ? 'smart-capability-dot' : 'smart-capability-dot-slot'}
               />
-              <span>{t('starweaveTrigger')}</span>
+              <span>{t('orbitTrigger')}</span>
               <span className="material-symbols-outlined text-[16px]" aria-hidden="true">expand_more</span>
             </button>
 
-            <StarweaveConsole
-              isOpen={starweaveConsoleOpen}
-              onClose={handleStarweaveClose}
+            <OrbitConsole
+              isOpen={orbitConsoleOpen}
+              onClose={handleOrbitClose}
               capability={hostCapability}
               lang={lang}
-              onToggleLang={toggleLang}
+              onSetLang={setLang}
               onPublicLinkClick={handlePublicLinkOpen}
             />
           </div>
@@ -272,6 +275,7 @@ export function TopNavBar() {
 
         {/* Mobile Menu Toggle */}
         <button
+          ref={mobileToggleRef}
           type="button"
           className="top-nav-mobile-toggle lg:hidden relative z-[95] flex items-center justify-center w-10 h-10 rounded-xl transition-colors"
           style={MOBILE_MENU_TOGGLE_STYLE}
@@ -292,6 +296,7 @@ export function TopNavBar() {
         onClose={handleMobileMenuClose}
         onNavClick={handleNavClick}
         capability={hostCapability}
+        toggleButtonRef={mobileToggleRef}
       />
 
       <PublicLinkDialog

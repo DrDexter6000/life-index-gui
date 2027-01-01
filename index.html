@@ -2,12 +2,19 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Life Index | 人生索引</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#0a0c12" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="preload" as="image" type="image/webp" href="/bg/starloom-backdrop.webp" />
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Shown until the app takes over; the same words as its own first placeholder. -->
+    <div id="root"><div class="li-opening">正在打开…</div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

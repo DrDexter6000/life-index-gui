@@ -1,16 +1,23 @@
-import { memo } from 'react';
+import { Fragment, memo } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from '@/hooks/useTranslation';
-import { formatDateParts, getTopicColor, getTopicName, getMoodConfig } from '@/lib/formatters';
+import { formatDateParts, getTopicColor, getTopicName, getMoodConfig, splitHighlightSegments } from '@/lib/formatters';
+import { buildEntryHref } from '@/lib/v1-contract';
+import type { EntryKind } from '@/lib/api-client';
 
 interface JournalCardProps {
   id: string;
+  relPath?: string;
   title: string;
-  excerpt: string;
+  excerpt?: string;
   date: string;
   topics: string[];
   moods: string[];
   moodEmoji?: string;
+  entryKind?: EntryKind;
+  attachmentCount?: number;
+  highlightTerms?: string[];
+  isApproximateMatch?: boolean;
   /**
    * When true, renders as a demo card without link navigation.
    * Used for zero-data state preview cards.
@@ -29,256 +36,205 @@ const tagColorMap: Record<string, { text: string; border: string }> = {
 };
 
 /**
- * JournalCard - 日志卡片 (search result row)
+ * Clean a raw search snippet for card display: strip Markdown table pipes,
+ * horizontal rules, bold markers, and heading hashes, plus a snippet that just
+ * repeats the entry title. Keeps only honest prose for the two-line preview.
+ */
+function sanitizeSnippet(rawExcerpt: string, title: string): string {
+  let text = rawExcerpt;
+  text = text.replace(/^#{1,6}\s+/gm, '');
+  text = text.replace(/\*\*([^*]*)\*\*/g, '$1');
+  text = text.replace(/^\s*[|｜]\s*[-—:：\s|｜]*\s*$/gm, ' ');
+  text = text.replace(/\s*[|｜]\s*/g, ' ');
+  text = text.replace(/^-{3,}\s*$/gm, ' ');
+  text = text.replace(/\s+/g, ' ').trim();
+  const trimmedTitle = title.trim();
+  if (trimmedTitle.length > 0 && text.startsWith(trimmedTitle)) {
+    text = text.slice(trimmedTitle.length);
+  }
+  return text.replace(/^[|｜·—\-\s]+/, '').trim();
+}
+
+function HighlightedText({ text, terms }: { text: string; terms: string[] }) {
+  return splitHighlightSegments(text, terms).map((segment, index) => (
+    segment.matched ? (
+      <mark
+        key={`${index}-${segment.text}`}
+        data-testid="search-highlight-mark"
+        className="li-hl-mark"
+      >
+        {segment.text}
+      </mark>
+    ) : (
+      <Fragment key={`${index}-${segment.text}`}>{segment.text}</Fragment>
+    )
+  ));
+}
+
+/**
+ * JournalCard - 搜索结果行（L1 界栏：无底色、无圆角，仅一条底部细线）
  * Horizontal layout with date pillar on the left and content on the right.
- * Gold accent line on the left edge glows on hover.
+ * Hover and focus warm the hairline, the gold accent and the title
+ * (420ms symmetric, no positional lift).
  */
 export const JournalCard = memo(function JournalCard({
   id,
+  relPath,
   title,
-  excerpt,
+  excerpt = '',
   date,
   topics,
   moods,
+  entryKind,
+  attachmentCount,
+  highlightTerms = [],
+  isApproximateMatch = false,
   isDemo = false,
   onTagClick: _onTagClick,
 }: JournalCardProps) {
-  const { t } = useTranslation();
-  const { monthAbbr, dayNum } = formatDateParts(date);
-  const year = new Date(date).getFullYear();
+  const { t, lang } = useTranslation();
+  const { monthAbbr, dayNum, year } = formatDateParts(date);
+  const snippet = sanitizeSnippet(excerpt, title);
 
-  const inner = (
-    <div className="flex items-stretch">
-      {/* Date pillar */}
-      <div className="relative flex-shrink-0 w-[72px] flex flex-col items-center justify-center py-5 px-2">
-        {/* Gold accent line */}
-        <div
-          className="absolute left-0 top-5 bottom-5 w-[2px] rounded-full transition-all duration-300"
-          style={{
-            background: 'var(--color-gold)',
-            opacity: 0.25,
-            boxShadow: '0 0 0 rgba(255,231,146,0)',
-          }}
-        />
-        <span
-          className="text-[0.625rem] font-medium tracking-[0.12em] uppercase"
-          style={{ color: 'var(--color-gold)', fontFamily: 'var(--font-order)' }}
-        >
-          {monthAbbr}
-        </span>
-        <span
-          className="text-[2.5rem] font-light leading-none mt-0.5"
-          style={{ color: 'var(--color-primary)', fontFamily: 'var(--font-divine)' }}
-        >
-          {dayNum}
-        </span>
-        <span
-          className="text-[0.625rem] tracking-wider mt-0.5"
-          style={{ color: 'var(--color-muted)', fontFamily: 'var(--font-order)' }}
-        >
-          {year}
-        </span>
-      </div>
+  const kindLabel =
+    entryKind === 'fragment'
+      ? t('recallEntryKindFragment')
+      : entryKind === 'digest'
+        ? t('recallEntryKindDigest')
+        : entryKind === 'journal'
+          ? t('recallEntryKindJournal')
+          : null;
 
-      {/* Content */}
-      <div className="flex-1 min-w-0 py-5 pr-5 flex flex-col gap-1.5">
-        {/* Title with gold underline */}
-        <h3
-          className="text-[1.125rem] font-medium leading-[1.4] line-clamp-1"
-          style={{
-            fontFamily: 'var(--font-narrative)',
-            color: 'var(--color-primary)',
-            borderBottom: '1px solid var(--color-gold-20)',
-            paddingBottom: '0.25rem',
-            width: 'fit-content',
-          }}
-        >
-          {title}
-        </h3>
+  const content = (
+    <div className="border-b border-white/[0.08] transition-colors duration-[420ms] ease-[var(--ease-symmetric)] group-hover:border-[var(--color-gold)]/30 group-focus-visible:border-[var(--color-gold)]/40">
+      <div className="flex items-stretch">
+        {/* Date pillar */}
+        <div className="relative flex w-18 flex-shrink-0 flex-col items-center justify-center px-2 py-5">
+          <div className="journal-card-gold-line li-journal-card-line" aria-hidden="true" />
+          <span
+            className="text-xs font-medium uppercase tracking-widest"
+            style={{ color: 'var(--color-gold)', fontFamily: 'var(--font-order)' }}
+          >
+            {monthAbbr}
+          </span>
+          <span
+            className="mt-0.5 text-4xl font-light leading-none"
+            style={{ color: 'var(--color-primary)', fontFamily: 'var(--font-divine)' }}
+          >
+            {dayNum}
+          </span>
+          <span
+            className="mt-0.5 text-xs tracking-wider"
+            style={{ color: 'var(--color-muted)', fontFamily: 'var(--font-order)' }}
+          >
+            {year}
+          </span>
+        </div>
 
-        {/* Excerpt */}
-        <p
-          className="text-[0.9375rem] leading-[1.7] line-clamp-2"
-          style={{ fontFamily: 'var(--font-narrative)', color: 'var(--color-muted)' }}
-        >
-          {excerpt}
-        </p>
+        {/* Content */}
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5 py-5 pr-5">
+          <div className="flex items-baseline justify-between gap-3">
+            <h3 className="li-journal-card-title line-clamp-1 text-lg font-medium leading-snug">
+              <HighlightedText text={title} terms={highlightTerms} />
+            </h3>
+            <div className="flex shrink-0 items-center gap-2.5">
+              {isApproximateMatch && (
+                <span
+                  data-testid="journal-card-approx-badge"
+                  className="rounded-full border border-white/[0.08] px-2 py-0.5 text-xs text-[var(--color-muted)]"
+                >
+                  {t('recallApproxMatchBadge')}
+                </span>
+              )}
+              {typeof attachmentCount === 'number' && attachmentCount > 0 && (
+                <span
+                  data-testid="journal-card-attachment-count"
+                  aria-label={t('recallAttachmentCountAria', { count: attachmentCount })}
+                  className="inline-flex shrink-0 items-center gap-0.5 text-xs text-[var(--color-cyan)]/85"
+                  style={{ fontFamily: 'var(--font-order)' }}
+                >
+                  <span className="material-symbols-outlined text-sm leading-none" aria-hidden="true">
+                    attach_file
+                  </span>
+                  <span>{attachmentCount}</span>
+                </span>
+              )}
+              {kindLabel && (
+                <span
+                  data-testid={`journal-card-kind-${entryKind}`}
+                  className="shrink-0 text-xs uppercase tracking-widest text-[var(--color-muted)]"
+                  style={{ fontFamily: 'var(--font-order)' }}
+                >
+                  {kindLabel}
+                </span>
+              )}
+            </div>
+          </div>
 
-        {/* Tags — outline style */}
-        <div className="flex flex-wrap gap-2 mt-1">
-          {topics.slice(0, 2).map((topic) => {
-            const colorType = getTopicColor(topic);
-            const colors = tagColorMap[colorType] || tagColorMap.cyan;
-            return (
-              <span
-                key={topic}
-                className="inline-flex items-center px-2 py-[0.125rem] rounded-full text-[0.6875rem] font-medium"
-                style={{
-                  fontFamily: 'var(--font-control)',
-                  color: colors.text,
-                  border: `1px solid ${colors.border}`,
-                  letterSpacing: '0.08em',
-                  textTransform: 'uppercase',
-                }}
-              >
-                {getTopicName(topic)}
-              </span>
-            );
-          })}
-          {moods.slice(0, 1).map((mood) => {
-            const config = getMoodConfig(mood);
-            const colorType = config.color as string;
-            const colors = tagColorMap[colorType] || tagColorMap.cyan;
-            return (
-              <span
-                key={mood}
-                className="inline-flex items-center gap-1 px-2 py-[0.125rem] rounded-full text-[0.6875rem] font-medium"
-                style={{
-                  fontFamily: 'var(--font-control)',
-                  color: colors.text,
-                  border: `1px solid ${colors.border}`,
-                  letterSpacing: '0.08em',
-                  textTransform: 'uppercase',
-                }}
-              >
-                {config.emoji}
-                <span>{config.label}</span>
-              </span>
-            );
-          })}
+          {snippet.length > 0 && (
+            <p
+              className="line-clamp-2 text-sm leading-relaxed"
+              style={{ fontFamily: 'var(--font-narrative)', color: 'var(--color-muted)' }}
+            >
+              <HighlightedText text={snippet} terms={highlightTerms} />
+            </p>
+          )}
+
+          {/* Tags — quiet editorial outline */}
+          <div className="mt-1 flex flex-wrap gap-2">
+            {topics.slice(0, 2).map((topic) => {
+              const colorType = getTopicColor(topic);
+              const colors = tagColorMap[colorType] || tagColorMap.cyan;
+              return (
+                <span
+                  key={topic}
+                  className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium uppercase tracking-wider"
+                  style={{
+                    fontFamily: 'var(--font-control)',
+                    color: colors.text,
+                    border: `1px solid ${colors.border}`,
+                  }}
+                >
+                  {getTopicName(topic, lang)}
+                </span>
+              );
+            })}
+            {moods.slice(0, 1).map((mood) => {
+              const config = getMoodConfig(mood);
+              const colorType = config.color as string;
+              const colors = tagColorMap[colorType] || tagColorMap.cyan;
+              return (
+                <span
+                  key={mood}
+                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium uppercase tracking-wider"
+                  style={{
+                    fontFamily: 'var(--font-control)',
+                    color: colors.text,
+                    border: `1px solid ${colors.border}`,
+                  }}
+                >
+                  {config.emoji}
+                  <span>{config.label}</span>
+                </span>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>
   );
 
   if (isDemo) {
-    return (
-      <div
-        className="rounded-2xl overflow-hidden"
-        style={{
-          background: 'var(--color-ether-surface-light)',
-          border: '1px solid rgba(255,255,255,0.06)',
-        }}
-      >
-        {inner}
-      </div>
-    );
+    return content;
   }
 
   return (
     <Link
-      to={`/journal/${id}`}
-      className="block group"
+      to={buildEntryHref({ id, rel_path: relPath, date, entryKind })}
+      className="group block"
       aria-label={title || t('journalEntry')}
     >
-      <div
-        className="rounded-2xl overflow-hidden transition-all duration-300"
-        style={{
-          background: 'var(--color-ether-surface-light)',
-          border: '1px solid rgba(255,255,255,0.06)',
-        }}
-      >
-        {/* Hover glow on the gold line */}
-        <style>{`
-          .group:hover .journal-card-gold-line {
-            opacity: 1 !important;
-            box-shadow: 0 0 12px rgba(255,231,146,0.5), 0 0 24px rgba(255,231,146,0.2) !important;
-          }
-        `}</style>
-        {/* Re-render inner with the gold line class */}
-        <div className="flex items-stretch">
-          <div className="relative flex-shrink-0 w-[72px] flex flex-col items-center justify-center py-5 px-2">
-            <div
-              className="journal-card-gold-line absolute left-0 top-5 bottom-5 w-[2px] rounded-full transition-all duration-300"
-              style={{
-                background: 'var(--color-gold)',
-                opacity: 0.25,
-              }}
-            />
-            <span
-              className="text-[0.625rem] font-medium tracking-[0.12em] uppercase"
-              style={{ color: 'var(--color-gold)', fontFamily: 'var(--font-order)' }}
-            >
-              {monthAbbr}
-            </span>
-            <span
-              className="text-[2.5rem] font-light leading-none mt-0.5"
-              style={{ color: 'var(--color-primary)', fontFamily: 'var(--font-divine)' }}
-            >
-              {dayNum}
-            </span>
-            <span
-              className="text-[0.625rem] tracking-wider mt-0.5"
-              style={{ color: 'var(--color-muted)', fontFamily: 'var(--font-order)' }}
-            >
-              {year}
-            </span>
-          </div>
-
-          <div className="flex-1 min-w-0 py-5 pr-5 flex flex-col gap-1.5">
-            <h3
-              className="text-[1.125rem] font-medium leading-[1.4] line-clamp-1"
-              style={{
-                fontFamily: 'var(--font-narrative)',
-                color: 'var(--color-primary)',
-                borderBottom: '1px solid var(--color-gold-20)',
-                paddingBottom: '0.25rem',
-                width: 'fit-content',
-              }}
-            >
-              {title}
-            </h3>
-            <p
-              className="text-[0.9375rem] leading-[1.7] line-clamp-2"
-              style={{ fontFamily: 'var(--font-narrative)', color: 'var(--color-muted)' }}
-            >
-              {excerpt}
-            </p>
-            <div className="flex flex-wrap gap-2 mt-1">
-              {topics.slice(0, 2).map((topic) => {
-                const colorType = getTopicColor(topic);
-                const colors = tagColorMap[colorType] || tagColorMap.cyan;
-                return (
-                  <span
-                    key={topic}
-                    className="inline-flex items-center px-2 py-[0.125rem] rounded-full text-[0.6875rem] font-medium"
-                    style={{
-                      fontFamily: 'var(--font-control)',
-                      color: colors.text,
-                      border: `1px solid ${colors.border}`,
-                      letterSpacing: '0.08em',
-                      textTransform: 'uppercase',
-                    }}
-                  >
-                    {getTopicName(topic)}
-                  </span>
-                );
-              })}
-              {moods.slice(0, 1).map((mood) => {
-                const config = getMoodConfig(mood);
-                const colorType = config.color as string;
-                const colors = tagColorMap[colorType] || tagColorMap.cyan;
-                return (
-                  <span
-                    key={mood}
-                    className="inline-flex items-center gap-1 px-2 py-[0.125rem] rounded-full text-[0.6875rem] font-medium"
-                    style={{
-                      fontFamily: 'var(--font-control)',
-                      color: colors.text,
-                      border: `1px solid ${colors.border}`,
-                      letterSpacing: '0.08em',
-                      textTransform: 'uppercase',
-                    }}
-                  >
-                    {config.emoji}
-                    <span>{config.label}</span>
-                  </span>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </div>
+      {content}
     </Link>
   );
 });

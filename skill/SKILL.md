@@ -75,6 +75,19 @@ Do not install, upgrade, repair, configure, inspect credentials, or manage unrel
 
 ## Start
 
+Recommended one-command detached launch (starts built-in Orbit companion `127.0.0.1:8791`, GUI backend `127.0.0.1:8000`, and production frontend `127.0.0.1:5173`, auto-building `dist/` if missing and reusing any already-healthy service):
+
+```bash
+cd "{{GUI_INSTALL_PATH}}"
+npm run start -- --json --no-open
+```
+
+For human users:
+- Cross-platform CLI: `npm run start` (starts all services and opens the browser)
+- Windows one-click: double-click `Start-LifeIndex.bat`
+
+If you specifically need hot-reloading frontend dev mode instead of the turnkey launcher:
+
 ```bash
 cd "{{GUI_INSTALL_PATH}}"
 npm run dev:all
@@ -86,7 +99,7 @@ PowerShell example:
 
 ```powershell
 Set-Location "{{GUI_INSTALL_PATH}}"
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "npm run dev:all"
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "npm run start"
 ```
 
 ## Verify Ready
@@ -127,12 +140,13 @@ wslview http://127.0.0.1:5173 || cmd.exe /c start http://127.0.0.1:5173
 
 ```bash
 cd "{{GUI_INSTALL_PATH}}"
-npm run stop-all
+npm run stop
 ```
 
-Equivalent direct command:
+Equivalent direct commands (Windows users can also double-click `Stop-LifeIndex.bat`):
 
 ```bash
+npm run stop-all
 node scripts/stop-all.mjs
 ```
 

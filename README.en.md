@@ -39,9 +39,9 @@
 
 ## TL;DR
 
-Life Index CLI is the native tool layer for agents. Life Index GUI is the experience layer for human users. The CLI owns durable data and deterministic capability boundaries; the GUI turns writing, search, review, mobile access, and AI+ results into an interface people can actually live with.
+Life Index CLI (`v2.1.0+`) is the native tool layer for agents. Life Index GUI is the pure L4 presentation and interaction layer for human users. The CLI owns durable data, lossless photo archival, and deterministic capability boundaries; the GUI turns dual-track Fragment/Journal capture, deterministic keyword & Orbit AI+ search, magazine-style reading (with 3-state backlinks and on-demand EXIF inspection), Living Brief panels, and authenticated mobile access into an interface people can actually live with.
 
-The GUI also consumes CLI entity-graph returns: search can show entity-expansion attribution, entity links open profile pages, and review cards let you preview and confirm CLI-backed entity maintenance. See [CHANGELOG.md](CHANGELOG.md) for release scope and `/api/version` for local compatibility.
+The GUI also consumes CLI entity-graph returns: search can show entity-expansion attribution, entity links open profile pages, and review cards let you preview and confirm CLI-backed maintenance actions. See [CHANGELOG.md](CHANGELOG.md) for release scope and `/api/v1/system/handshake` (plus `/api/version`) for local compatibility.
 
 <p align="center">
   <img src="public/launch/life-index-gui-poster-quiet-star-ring.png" alt="Life Index GUI product overview poster for writing and mobile browsing" width="860" />
@@ -80,7 +80,7 @@ The Life Index core is useful to agents, but humans need a surface that is scann
 | --- | --- |
 | Human experience first | The GUI serves human users: quiet writing, scannable search, traceable evidence, and mobile capture without interrupting the moment. |
 | Faithful boundaries | The GUI/backend do not directly read or write journals, attachments, indexes, SQLite caches, or entity graphs; durable data access goes through the CLI contract. |
-| Intelligence belongs to the host | AI+ Star Trail only performs the handoff and renders evidence, status, citations, and output; the GUI does not bundle a model, pick a provider, or pretend to have its own mind. |
+| Intelligence belongs to the host | Orbit AI+ only performs the handoff and renders evidence, status, citations, and output; the GUI does not bundle a model, pick a provider, or pretend to have its own mind. |
 
 ## Real Interface
 
@@ -102,7 +102,7 @@ These screenshots are rendered by the real GUI against sanitized fictional demo 
   <img src="public/launch/life-index-gui-ai-grounded-panel-en.png" alt="Real Life Index GUI AI+ grounded answer screen in English mode" width="860" />
 </p>
 
-AI+ Star Trail sends your question to your host agent. The host agent uses the Life Index CLI to retrieve evidence and synthesize a grounded answer. When no host agent is connected, AI+ honestly appears `offline` / `unavailable`; deterministic writing, keyword search, and local browsing still work.
+Orbit AI+ sends your question to your host agent. The host agent uses the Life Index CLI to retrieve evidence and synthesize a grounded answer. When no host agent is connected, Orbit AI+ honestly appears `offline` / `unavailable`; deterministic writing, keyword search, and local browsing still work.
 
 ## Quick Start
 
@@ -110,9 +110,9 @@ Prerequisites:
 
 - Node.js 22+
 - Python 3.11-3.13 (`pydantic-core` / `Pillow` wheels are not yet available for Python 3.14 in this pinned dependency set)
-- Life Index CLI installed and runnable locally
-- Optional: a host agent for AI+ grounded answers / smart metadata
-- Optional: `cloudflared` for temporary phone access (the only supported public tunnel)
+- Life Index CLI `v2.1.0+` installed and runnable locally (optional `pillow-heif` for HEIC preview derivation)
+- Optional: a host agent for Orbit AI+ grounded answers
+- Optional: `cloudflared` for temporary authenticated phone access in v1.0 (long-term Tailscale Serve / custom HTTPS pairing is planned for v1.1)
 
 ```bash
 git clone https://github.com/DrDexter6000/life-index-gui.git
@@ -125,29 +125,33 @@ pip install -r backend/requirements.txt
 
 The local dev, test, and build tools (`vite` / `typescript` / `vitest` / `eslint` / `tailwindcss`) live in devDependencies. `npm ci --include=dev` overrides `NODE_ENV=production` or `npm config omit=dev`, avoiding `vite: not found` or build failures.
 
-Terminal 1, start the backend:
+### One-Command Turnkey Launch (Recommended)
+
+- **Windows**: double-click `Start-LifeIndex.bat` in the repo root (double-click `Stop-LifeIndex.bat` to stop cleanly)
+- **CLI / Agents**:
 
 ```bash
+npm run start        # Starts built-in Orbit AI+ (:8791) + Backend (:8000) + GUI (:5173) and opens browser
+npm run stop         # Cleanly stops all project-owned services without touching unrelated processes
+# Headless JSON mode for CLI / Host Agents:
+npm run start -- --json --no-open
+```
+
+To activate Orbit AI+ once, open `http://127.0.0.1:5173/maintenance/host-agent`, pick a provider preset (DeepSeek / OpenAI / Anthropic / local Ollama), and save your API key (stored only in user-local `~/.life-index-orbit/config.json`, hot-reloaded with zero restart).
+
+<details>
+<summary>Developer hot-reload mode (manual terminals)</summary>
+
+```bash
+# Terminal 1: backend
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
-```
-
-Terminal 2, start the frontend:
-
-```bash
+# Terminal 2: frontend dev server
 npm run dev
-```
-
-Open:
-
-```text
-http://127.0.0.1:5173
-```
-
-Production build:
-
-```bash
+# Production build
 npm run build
 ```
+
+</details>
 
 ### Teach Your Agent Where The GUI Lives
 
@@ -170,9 +174,9 @@ npm run gui-upgrade:apply
 
 `plan` only checks checkout, Node, Python backend, and CLI dependency state; `apply` does not run in-place git, npm, pip, skill-sync, or stack-verification work. When an update or inconsistent program environment requires replacement, it fails closed with `GUI_UPGRADE_REINSTALL_REQUIRED` and tells you to leave the existing checkout and shared/global environments untouched while creating a fresh dedicated GUI install via [docs/AGENT_UPDATE_PLAYBOOK.md](docs/AGENT_UPDATE_PLAYBOOK.md). Run `npm run verify-stack` separately after the clean install is complete.
 
-## Temporary Phone Access
+## Remote & Temporary Phone Access
 
-Public links are explicit risk operations. They currently support only `cloudflared` Quick Tunnel; SSH/ngrok/frp paths are not supported. Stop the link when you are done. If generation fails, the GUI fails closed instead of exposing a half-configured link.
+Mobile remote access in v1.0 runs over the **temporary `cloudflared` Quick Tunnel only** (top-right Public Link or `npm run remote-link:start`, one-time-code authenticated, no SSE relay, AI+ off by default). **Long-term Tailscale Serve / Custom HTTPS pairing with session revocation is planned for v1.1** under the unified RemoteSession architecture — `/maintenance/host-agent` honestly shows a "Planned · v1.1" note instead of minting unredeemable pairing codes (`POST /api/v1/remote/pair` fails closed with `501 REMOTE_PAIRING_PLANNED`). Unauthenticated LAN exposure and SSH/ngrok/frp paths remain unsupported; all local control and config-mutation endpoints fail closed on remote listeners.
 
 Host agents and headless sessions can run:
 

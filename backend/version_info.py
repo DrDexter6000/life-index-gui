@@ -6,7 +6,7 @@ from functools import lru_cache
 from typing import Any
 
 from backend import config
-from backend.adapter.cli_adapter import MIN_SUPPORTED_CLI_VERSION
+from backend.core.contracts import MIN_CLI_REPO_VERSION
 
 
 @lru_cache(maxsize=1)
@@ -16,9 +16,14 @@ def get_gui_version() -> str:
 
 
 def enrich_handshake_version(payload: dict[str, Any]) -> dict[str, Any]:
-    """Add GUI and canonical CLI compatibility aliases to a handshake payload."""
+    """Add GUI and canonical CLI compatibility aliases to a handshake payload.
+
+    The aliases always carry ``MIN_CLI_REPO_VERSION`` from
+    ``backend.core.contracts`` — the same floor the v1 startup handshake
+    enforces — regardless of what the probed payload claimed.
+    """
     data = dict(payload)
-    minimum = MIN_SUPPORTED_CLI_VERSION
+    minimum = MIN_CLI_REPO_VERSION
     data["gui_version"] = get_gui_version()
     data["cli_minimum_version"] = minimum
     data["minimum_supported_version"] = minimum

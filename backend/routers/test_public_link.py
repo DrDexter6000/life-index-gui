@@ -2,6 +2,7 @@
 
 import json
 import os
+import threading
 import time
 from subprocess import CompletedProcess
 from unittest.mock import patch
@@ -21,11 +22,9 @@ https://phone-test.trycloudflare.com
 {
   "frontendUrl": "http://127.0.0.1:5173",
   "backendUrl": "http://127.0.0.1:8021",
-  "bridgeUrl": "http://127.0.0.1:8791",
   "tunnelUrl": "https://phone-test.trycloudflare.com",
   "logDir": ".tmp/mobile-tunnel-logs/test",
   "processes": [
-    {"name": "bridge", "pid": 4101},
     {"name": "backend", "pid": 4102},
     {"name": "frontend", "pid": 4103},
     {"name": "cloudflared", "pid": 4321, "stdout": "cloudflared.out.log", "stderr": "cloudflared.err.log"}
@@ -42,6 +41,52 @@ AUTH_ENV_KEYS = (
 )
 
 
+class FakePopenProcess:
+    """Minimal subprocess.Popen stand-in for the async public-link start job."""
+
+    def __init__(
+        self,
+        *,
+        stdout: str = SCRIPT_OUTPUT,
+        stderr: str = "",
+        returncode: int = 0,
+        block: bool = False,
+    ) -> None:
+        self.pid = None
+        self.stdout = stdout
+        self.stderr = stderr
+        self._final_returncode = returncode
+        self.returncode: int | None = None
+        self._block = block
+        self.started = threading.Event()
+        self.terminated = threading.Event()
+        self.terminate_called = False
+        self.kill_called = False
+
+    def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+        self.started.set()
+        if self._block:
+            self.terminated.wait(timeout if timeout is not None else 30)
+            self.returncode = -15
+            return "", ""
+        self.returncode = self._final_returncode
+        return self.stdout, self.stderr
+
+    def terminate(self) -> None:
+        self.terminate_called = True
+        self.terminated.set()
+
+    def kill(self) -> None:
+        self.kill_called = True
+        self.terminated.set()
+
+    def wait(self, timeout: float | None = None) -> int:
+        self.terminated.wait(timeout if timeout is not None else 30)
+        if self.returncode is None:
+            self.returncode = -15
+        return self.returncode
+
+
 @pytest.fixture(autouse=True)
 def clear_all_env_and_state():
     """Wipe tunnel state, code store, and all relevant env vars before each test."""
@@ -50,6 +95,7 @@ def clear_all_env_and_state():
         public_link._expiry_timer = None
     public_link._active_tunnel = None
     public_link._start_job = None
+    public_link._start_process = None
     public_link.EVENT_POLL_SECONDS = 0.01
     _code_store.clear()
     client.cookies.clear()
@@ -62,6 +108,7 @@ def clear_all_env_and_state():
         public_link._expiry_timer = None
     public_link._active_tunnel = None
     public_link._start_job = None
+    public_link._start_process = None
     _code_store.clear()
     client.cookies.clear()
     for key, val in saved.items():
@@ -150,9 +197,9 @@ def test_public_link_start_fails_fast_when_cloudflared_missing():
     with (
         patch("backend.routers.public_link.os.path.isfile", return_value=True),
         patch("backend.routers.public_link.shutil.which", side_effect=fake_which),
+        patch("backend.routers.public_link.subprocess.Popen") as popen,
         patch("backend.routers.public_link.subprocess.run") as run,
     ):
-        run.return_value = CompletedProcess(args=[], returncode=0, stdout=SCRIPT_OUTPUT, stderr="")
         response = client.post("/api/public-link/start", json={"accept_risk": True})
 
     assert response.status_code == 200
@@ -161,6 +208,7 @@ def test_public_link_start_fails_fast_when_cloudflared_missing():
     assert payload["data"]["running"] is False
     assert payload["data"]["starting"] is False
     assert payload["data"]["error"]["code"] == "PUBLIC_LINK_CLOUDFLARED_MISSING"
+    popen.assert_not_called()
     run.assert_not_called()
     assert len(_code_store) == 0
     assert payload["data"]["schema_version"] == "gui.remote_link.v1"
@@ -173,21 +221,19 @@ def test_public_link_start_fails_fast_when_cloudflared_missing():
 
 def test_public_link_start_reuses_script_to_launch_tunnel_stack():
     """Start always generates token/code and returns oneTimeUrl + qrDataUrl."""
-    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.run") as run:
-        run.return_value = CompletedProcess(args=[], returncode=0, stdout=SCRIPT_OUTPUT, stderr="")
+    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.Popen") as popen:
+        popen.return_value = FakePopenProcess(stdout=SCRIPT_OUTPUT)
         response = client.post("/api/public-link/start", json={"accept_risk": True, "frontend_port": 5173})
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["ok"] is True
+        assert payload["data"]["running"] is False
+        assert payload["data"]["starting"] is True
+        ready = _wait_for_public_link_ready()
 
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["ok"] is True
-    assert payload["data"]["running"] is False
-    assert payload["data"]["starting"] is True
-
-    ready = _wait_for_public_link_ready()
     assert ready["tunnelUrl"] == "https://phone-test.trycloudflare.com"
     assert ready["frontendUrl"] == "http://127.0.0.1:5173"
     assert ready["processes"] == [
-        {"name": "bridge", "pid": 4101},
         {"name": "backend", "pid": 4102},
         {"name": "frontend", "pid": 4103},
         {"name": "cloudflared", "pid": 4321},
@@ -201,12 +247,11 @@ def test_public_link_start_reuses_script_to_launch_tunnel_stack():
     # qrDataUrl present if qrcode installed; still present on success
     assert "qrDataUrl" in ready
 
-    command = run.call_args.args[0]
+    command = popen.call_args.args[0]
     assert "powershell.exe" in command[0]
     assert "start-mobile-cloudflare-tunnel.ps1" in " ".join(command)
     assert "-FrontendMode" in command
     assert "stable" in command
-    assert "-SkipBridge" not in command
     assert "-SkipBackend" not in command
     assert "-SkipFrontend" not in command
     assert "-FrontendPort" in command
@@ -219,15 +264,15 @@ def test_public_link_start_reuses_script_to_launch_tunnel_stack():
 
 
 def test_public_link_ready_state_exposes_remote_link_v1_contract():
-    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.run") as run:
-        run.return_value = CompletedProcess(args=[], returncode=0, stdout=SCRIPT_OUTPUT, stderr="")
+    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.Popen") as popen:
+        popen.return_value = FakePopenProcess(stdout=SCRIPT_OUTPUT)
         response = client.post(
             "/api/public-link/start",
             json={"accept_risk": True, "frontend_port": 5173, "code_expiry": 30, "tunnel_ttl_seconds": 60},
         )
+        assert response.status_code == 200
+        ready = _wait_for_public_link_ready()
 
-    assert response.status_code == 200
-    ready = _wait_for_public_link_ready()
     assert ready["schema_version"] == "gui.remote_link.v1"
     assert ready["status"] == "online"
     assert ready["url"] == "https://phone-test.trycloudflare.com"
@@ -270,10 +315,13 @@ def test_public_link_status_expires_tunnel_after_ttl():
 
 
 def test_public_link_stop_kills_started_processes_and_clears_status():
-    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.run") as run:
+    with (
+        _patch_public_link_preflight(),
+        patch("backend.routers.public_link.subprocess.Popen") as popen,
+        patch("backend.routers.public_link.subprocess.run") as run,
+    ):
+        popen.return_value = FakePopenProcess(stdout=SCRIPT_OUTPUT)
         run.side_effect = [
-            CompletedProcess(args=[], returncode=0, stdout=SCRIPT_OUTPUT, stderr=""),
-            CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
             CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
             CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
             CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
@@ -288,9 +336,9 @@ def test_public_link_stop_kills_started_processes_and_clears_status():
     assert payload["ok"] is True
     assert payload["data"]["running"] is False
 
-    stop_commands = [call.args[0] for call in run.call_args_list[1:]]
+    stop_commands = [call.args[0] for call in run.call_args_list]
     stopped_pids = {command[2] for command in stop_commands}
-    assert stopped_pids == {"4101", "4102", "4103", "4321"}
+    assert stopped_pids == {"4102", "4103", "4321"}
     for stop_command in stop_commands:
         assert stop_command[:2] == ["taskkill", "/PID"]
         assert "/T" in stop_command
@@ -309,8 +357,8 @@ def test_public_link_ops_disabled_returns_403():
 
 
 def test_public_link_events_report_ready_after_async_start():
-    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.run") as run:
-        run.return_value = CompletedProcess(args=[], returncode=0, stdout=SCRIPT_OUTPUT, stderr="")
+    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.Popen") as popen:
+        popen.return_value = FakePopenProcess(stdout=SCRIPT_OUTPUT)
         start_response = client.post("/api/public-link/start", json={"accept_risk": True})
         events_response = client.get("/api/public-link/events")
 
@@ -321,12 +369,12 @@ def test_public_link_events_report_ready_after_async_start():
 
 
 def test_public_link_start_failure_is_fail_closed_and_streams_error():
-    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.run") as run:
-        run.return_value = CompletedProcess(args=[], returncode=1, stdout="", stderr="cloudflared missing")
+    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.Popen") as popen:
+        popen.return_value = FakePopenProcess(stdout="", stderr="cloudflared missing", returncode=1)
         response = client.post("/api/public-link/start", json={"accept_risk": True})
+        assert response.status_code == 200
+        failed = _wait_for_public_link_error()
 
-    assert response.status_code == 200
-    failed = _wait_for_public_link_error()
     assert failed["running"] is False
     assert failed["starting"] is False
     assert failed["error"]["code"] == "PUBLIC_LINK_START_FAILED"
@@ -336,6 +384,114 @@ def test_public_link_start_failure_is_fail_closed_and_streams_error():
     events_response = client.get("/api/public-link/events")
     assert "event: error" in events_response.text
     assert "cloudflared missing" in events_response.text
+
+
+def test_public_link_stop_aborts_starting_job_and_terminates_subprocess():
+    process = FakePopenProcess(stdout="", stderr="", block=True)
+    with (
+        _patch_public_link_preflight(),
+        patch("backend.routers.public_link.subprocess.Popen", return_value=process) as popen,
+        patch("backend.routers.public_link.subprocess.run") as run,
+    ):
+        start_response = client.post("/api/public-link/start", json={"accept_risk": True})
+        assert start_response.status_code == 200
+        assert start_response.json()["data"]["starting"] is True
+        assert process.started.wait(1.0), "start subprocess never launched"
+        starting_state = client.get("/api/public-link/status").json()["data"]
+        assert starting_state["starting"] is True
+        assert starting_state["running"] is False
+
+        stop_response = client.post("/api/public-link/stop")
+
+    assert stop_response.status_code == 200
+    stop_payload = stop_response.json()["data"]
+    assert stop_payload["running"] is False
+    assert stop_payload["starting"] is False
+    assert stop_payload["status"] == "offline"
+    assert public_link._start_job is None
+    assert public_link._start_process is None
+    assert process.terminate_called is True
+    assert popen.call_count == 1
+    assert run.call_count == 0
+    assert len(_code_store) == 0
+
+
+def test_public_link_default_wait_seconds_is_45():
+    assert public_link.DEFAULT_WAIT_SECONDS == 45
+
+
+def test_public_link_stop_during_qr_generation_cleans_up_spawned_processes():
+    """If /stop lands after Popen exited (during QR generation), spawned PIDs must still be stopped."""
+    qr_entered = threading.Event()
+    release_qr = threading.Event()
+    stopped_batches: list[list[dict[str, object]]] = []
+
+    def slow_qr(url: str) -> str:
+        qr_entered.set()
+        release_qr.wait(2.0)
+        return "data:image/png;base64,fake"
+
+    with (
+        _patch_public_link_preflight(),
+        patch("backend.routers.public_link.subprocess.Popen", return_value=FakePopenProcess(stdout=SCRIPT_OUTPUT)),
+        patch("backend.routers.public_link._generate_qr_data_url", side_effect=slow_qr),
+        patch("backend.routers.public_link._stop_processes", side_effect=lambda procs: stopped_batches.append(procs)),
+    ):
+        start_resp = client.post("/api/public-link/start", json={"accept_risk": True})
+        assert start_resp.status_code == 200
+        assert qr_entered.wait(2.0), "start worker never reached QR generation"
+
+        stop_resp = client.post("/api/public-link/stop")
+        assert stop_resp.status_code == 200
+        assert stop_resp.json()["data"]["status"] == "offline"
+
+        release_qr.set()
+        deadline = time.time() + 2.0
+        while not stopped_batches and time.time() < deadline:
+            time.sleep(0.01)
+
+    assert len(stopped_batches) == 1
+    assert {p["pid"] for p in stopped_batches[0]} == {4102, 4103, 4321}
+    assert public_link._active_tunnel is None
+    assert public_link._start_job is None
+
+
+def test_public_link_script_timeout_error_maps_to_timeout_code():
+    with (
+        _patch_public_link_preflight(),
+        patch(
+            "backend.routers.public_link.subprocess.Popen",
+            return_value=FakePopenProcess(
+                stdout="",
+                stderr="Cloudflare Quick Tunnel URL was not found within 45 seconds. Check logs: .tmp/logs",
+                returncode=1,
+            ),
+        ),
+    ):
+        resp = client.post("/api/public-link/start", json={"accept_risk": True})
+        assert resp.status_code == 200
+        failed = _wait_for_public_link_error()
+
+    assert failed["error"]["code"] == "PUBLIC_LINK_START_TIMEOUT"
+
+
+def test_public_link_early_cloudflared_exit_stays_start_failed():
+    with (
+        _patch_public_link_preflight(),
+        patch(
+            "backend.routers.public_link.subprocess.Popen",
+            return_value=FakePopenProcess(
+                stdout="",
+                stderr="Cloudflare Quick Tunnel URL was not found within 45 seconds. cloudflared exited before emitting a URL.",
+                returncode=1,
+            ),
+        ),
+    ):
+        resp = client.post("/api/public-link/start", json={"accept_risk": True})
+        assert resp.status_code == 200
+        failed = _wait_for_public_link_error()
+
+    assert failed["error"]["code"] == "PUBLIC_LINK_START_FAILED"
 
 
 # =========================================================================
@@ -561,24 +717,23 @@ def test_env_seeded_code_rejects_missing_token():
 
 def test_start_in_auth_mode_is_blocked_by_middleware(auth_env):
     """In auth mode, /api/public-link/* is blocked by middleware."""
-    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.run") as run:
-        run.return_value = CompletedProcess(args=[], returncode=0, stdout=SCRIPT_OUTPUT, stderr="")
+    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.Popen") as popen:
         response = client.post("/api/public-link/start", json={"accept_risk": True})
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "PUBLIC_LINK_AUTH_BLOCKED"
+    popen.assert_not_called()
 
 
 def test_start_without_auth_env_still_generates_token_code_args():
     """Normal start (no auth env) still includes SessionToken/OneTimeCode/CodeExpiresAt."""
-    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.run") as run:
-        run.return_value = CompletedProcess(args=[], returncode=0, stdout=SCRIPT_OUTPUT, stderr="")
+    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.Popen") as popen:
+        popen.return_value = FakePopenProcess(stdout=SCRIPT_OUTPUT)
         response = client.post("/api/public-link/start", json={"accept_risk": True})
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["ok"] is True
-    ready = _wait_for_public_link_ready()
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["ok"] is True
+        ready = _wait_for_public_link_ready()
 
     # oneTimeUrl and qrDataUrl always present
     assert ready["oneTimeUrl"] is not None
@@ -586,7 +741,7 @@ def test_start_without_auth_env_still_generates_token_code_args():
     assert "qrDataUrl" in ready
 
     # Command always includes auth args
-    command = run.call_args.args[0]
+    command = popen.call_args.args[0]
     assert "-SessionToken" in command
     assert "-OneTimeCode" in command
     assert "-CodeExpiresAt" in command
@@ -604,7 +759,6 @@ def test_start_command_includes_auth_args_when_provided():
     cmd = _start_command(
         frontend_port=15173,
         backend_port=18021,
-        bridge_port=18791,
         wait_seconds=120,
         session_token="tok123",
         one_time_code="code456",
@@ -622,14 +776,14 @@ def test_start_with_auth_env_calls_set_code_and_generates_qr():
     """Direct call to start_public_link with auth env to test full flow."""
     _enable_auth_env()
 
-    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.run") as run:
-        run.return_value = CompletedProcess(args=[], returncode=0, stdout=SCRIPT_OUTPUT, stderr="")
+    with _patch_public_link_preflight(), patch("backend.routers.public_link.subprocess.Popen") as popen:
+        popen.return_value = FakePopenProcess(stdout=SCRIPT_OUTPUT)
         resp = public_link.start_public_link(body={"accept_risk": True})
+        # Direct call returns APIResponse (not JSONResponse) and starts asynchronously
+        assert resp.ok is True
+        assert resp.data["starting"] is True
+        ready = _wait_for_public_link_ready_direct()
 
-    # Direct call returns APIResponse (not JSONResponse) and starts asynchronously
-    assert resp.ok is True
-    assert resp.data["starting"] is True
-    ready = _wait_for_public_link_ready_direct()
     assert "oneTimeUrl" in ready
     assert "/link?code=" in ready["oneTimeUrl"]
 
@@ -638,7 +792,7 @@ def test_start_with_auth_env_calls_set_code_and_generates_qr():
         assert ready["qrDataUrl"].startswith("data:image/png;base64,")
 
     # Verify the code was stored and the command included auth args
-    command = run.call_args.args[0]
+    command = popen.call_args.args[0]
     assert "-SessionToken" in command
     assert "-OneTimeCode" in command
     assert "-CodeExpiresAt" in command

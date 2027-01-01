@@ -49,7 +49,7 @@ export interface HostAgentCapability {
   reason: HostAgentCapabilityReason;
 }
 
-export type StarweaveConnectionState = 'online' | 'offline' | 'checking';
+export type OrbitConnectionState = 'online' | 'offline' | 'checking';
 
 export interface HostAgentCapabilityOptions {
   isLoading?: boolean;
@@ -138,7 +138,7 @@ export function getHostAgentCapability(
   };
 }
 
-export function getStarweaveConnectionState(capability: HostAgentCapability): StarweaveConnectionState {
+export function getOrbitConnectionState(capability: HostAgentCapability): OrbitConnectionState {
   if (capability.status === 'checking') return 'checking';
   return capability.canSendEvidence ? 'online' : 'offline';
 }

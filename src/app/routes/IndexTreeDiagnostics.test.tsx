@@ -34,9 +34,14 @@ vi.mock('@/hooks/useTranslation', () => ({
         indexTreeShadowRun: 'Run diagnostic',
         indexTreeShadowRecallPreserved: 'Recall preserved',
         indexTreeShadowDroppedPaths: 'Dropped paths',
+        indexTreeShadowSearchMutated: 'Default search ranking changed',
+        indexTreeShadowSmartSearchMutated: 'Smart search ranking changed',
+        hostAgentConfiguredYes: 'Yes',
+        hostAgentConfiguredNo: 'No',
       };
       return map[key] ?? key;
     },
+    lang: 'en',
   }),
 }));
 
@@ -188,7 +193,8 @@ describe('IndexTreeDiagnostics canonical surface', () => {
     expect(screen.getByTestId('index-tree-diagnostics-page')).toBeInTheDocument();
     expect(screen.getByText('Index Tree Evidence Navigation')).toBeInTheDocument();
     expect(screen.getByText('Host/user selects values; the tool only executes deterministic navigation.')).toBeInTheDocument();
-    expect(screen.getByTestId('index-tree-discover-value').textContent).toContain('work');
+    expect(screen.getByText('Work')).toBeInTheDocument();
+    expect(screen.queryByText('work')).not.toBeInTheDocument();
     expect(screen.getByTestId('index-tree-discover-value').textContent).toContain('2');
     expect(screen.getByText('Journals/2026/05/life-index_2026-05-01_001.md')).toBeInTheDocument();
   });
@@ -196,7 +202,7 @@ describe('IndexTreeDiagnostics canonical surface', () => {
   it('uses a discovered facet value to drive navigate and render real journal pointers', () => {
     renderIndexTreeDiagnostics();
 
-    fireEvent.click(screen.getByRole('button', { name: /work/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Work/ }));
 
     expect(mockUseIndexTreeNavigate).toHaveBeenLastCalledWith({
       filters: [{ facet: 'topic', values: ['work'] }],
@@ -249,9 +255,9 @@ describe('IndexTreeDiagnostics canonical surface', () => {
 
     expect(screen.getByText('Shadow is diagnostic-only and does not change default search or smart-search ranking.')).toBeInTheDocument();
     expect(screen.getByTestId('index-tree-shadow-diagnostic').textContent).toContain('alpha beta');
-    expect(screen.getByTestId('index-tree-shadow-diagnostic').textContent).toContain('Recall preserved');
-    expect(screen.getByTestId('index-tree-shadow-diagnostic').textContent).toContain('true');
-    expect(screen.getByTestId('index-tree-shadow-diagnostic').textContent).toContain('default_search_mutated: false');
-    expect(screen.getByTestId('index-tree-shadow-diagnostic').textContent).toContain('default_smart_search_mutated: false');
+    expect(screen.getByTestId('index-tree-shadow-diagnostic').textContent).toContain('Recall preserved: Yes');
+    expect(screen.getByTestId('index-tree-shadow-diagnostic').textContent).toContain('Default search ranking changed: No');
+    expect(screen.getByTestId('index-tree-shadow-diagnostic').textContent).toContain('Smart search ranking changed: No');
+    expect(screen.getByTestId('index-tree-shadow-diagnostic').textContent).not.toContain('default_search_mutated');
   });
 });

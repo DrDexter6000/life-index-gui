@@ -16,6 +16,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+      - run: node scripts/generate-api-client.mjs --check
       - run: node scripts/design-sync-check.mjs
       - run: node scripts/design-lint.mjs
       - run: npm run test
@@ -31,4 +32,5 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r backend/requirements.txt
+      - run: python scripts/export-openapi.py --check
       - run: python -m pytest backend -q

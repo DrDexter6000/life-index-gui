@@ -1,9 +1,11 @@
 import { GlassCard } from '@/components/celestial/GlassCard';
 import { motion } from 'motion/react';
+import { useNavigate } from 'react-router';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useUIStore } from '@/stores/ui';
 
 interface EmptyStateProps {
-  /** Optional callback when "写第一篇" button is clicked. Defaults to navigating to /. */
+  /** Optional callback when "写第一篇" button is clicked. Defaults to activating home and navigating to /home. */
   onWriteClick?: () => void;
 }
 
@@ -14,6 +16,12 @@ interface EmptyStateProps {
  */
 export default function EmptyState({ onWriteClick }: EmptyStateProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const setHomeActivated = useUIStore((state) => state.setHomeActivated);
+  const handleWriteClick = onWriteClick ?? (() => {
+    setHomeActivated(true);
+    navigate('/home');
+  });
   return (
     <motion.div
       className="max-w-[800px] mx-auto px-6 flex flex-col items-center justify-center min-h-[70vh] text-center"
@@ -57,8 +65,8 @@ export default function EmptyState({ onWriteClick }: EmptyStateProps) {
         <button
           type="button"
           aria-label={t('writeFirst')}
-          onClick={onWriteClick}
-          className="flex items-center gap-2 px-8 py-4 rounded-full font-bold text-[0.9375rem] cursor-pointer transition-all duration-300 hover:shadow-lg"
+          onClick={handleWriteClick}
+          className="flex items-center gap-2 px-8 py-4 rounded-full font-bold text-[0.9375rem] cursor-pointer transition-colors duration-300 hover:shadow-lg"
           style={{
             background: 'linear-gradient(135deg, var(--color-gold), var(--color-gold-mid))',
             color: 'var(--color-void)',

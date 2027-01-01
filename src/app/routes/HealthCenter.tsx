@@ -1,15 +1,17 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useRef } from 'react';
 import { Link } from 'react-router';
 import { GlassCard } from '@/components/celestial/GlassCard';
 import { CelestialLoader } from '@/components/celestial/CelestialLoader';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useHostAgentCapability } from '@/hooks/useHostAgent';
+import { useMaintenanceAudit } from '@/hooks/useMaintenanceRepair';
 import {
   useHealthCheck,
   useDataAudit,
   useIndexCheck,
   useIndexVerify,
   useIndexCacheDryRun,
+  useIndexRebuild,
 } from '@/hooks/useJournals';
 import type {
   HealthResponse,
@@ -18,10 +20,12 @@ import type {
   CacheDryRunResponse,
 } from '@/lib/api-client';
 import {
-  getStarweaveConnectionState,
+  getOrbitConnectionState,
   type HostAgentCapability,
-  type StarweaveConnectionState,
+  type OrbitConnectionState,
 } from '@/lib/health-status';
+import { normalizeDiagnosticIssues } from '@/lib/formatters';
+import { isValidMaintenanceAudit } from '@/lib/schemas';
 
 type HealthState = 'healthy' | 'attention' | 'degraded' | 'unavailable' | 'loading' | 'error';
 
@@ -43,7 +47,7 @@ const STATUS_ICON: Record<HealthState, string> = {
 };
 
 const STATUS_COLOR: Record<HealthState, string> = {
-  healthy: 'var(--color-gold)',
+  healthy: 'var(--color-green)',
   attention: 'var(--color-amber)',
   degraded: 'var(--color-amber)',
   unavailable: 'var(--color-coral)',
@@ -51,7 +55,6 @@ const STATUS_COLOR: Record<HealthState, string> = {
   error: 'var(--color-coral)',
 };
 
-const INDEX_REPAIR_CAPABILITY = 'CLI-REQ-2026-05-28-006';
 const ENTITY_PROFILES_REBUILD_COMMAND = 'life-index abstract --entities';
 
 type EntityProfilesStaleHint = {
@@ -66,6 +69,112 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function stringField(record: Record<string, unknown>, key: string): string | undefined {
   const value = record[key];
   return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
+}
+
+const HEALTH_CHECK_LABELS: Record<string, string> = {
+  virtual_env: 'healthCheckVirtualEnv',
+  data_directory: 'healthCheckDataDirectory',
+  search_index: 'healthCheckSearchIndex',
+  entity_graph: 'diagnosticNavEntities',
+  index_tree: 'diagnosticNavIndexTree',
+};
+
+type HealthIssue = { text: string; labelKey?: string };
+
+export function localizeHealthMessage(
+  rawText: string,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  const lower = rawText.toLowerCase();
+  const trimmed = lower.trim();
+  if (lower.includes('not running inside a virtual environment')) {
+    return t('healthMsgVirtualEnv');
+  }
+  if (lower.includes('entity graph has pending maintenance')) {
+    return t('healthMsgEntityGraphPending');
+  }
+  if (lower.includes('backup readiness manifest is missing')) {
+    return t('healthMsgBackupManifestMissing');
+  }
+  if (lower.includes('attachment is not referenced by markdown fixtures')) {
+    return t('healthMsgOrphanAttachment');
+  }
+  if (
+    lower.includes('index_stale')
+    || lower.includes('stale_index_tree')
+    || lower.includes('index_b_stale')
+    || lower.includes('search index not built')
+    || (lower.includes('index b') && (lower.includes('stale') || rawText.includes('过期')))
+  ) {
+    return t('healthMsgIndexStale');
+  }
+  if (lower.includes('search index is unreadable or corrupt')) {
+    return t('healthMsgSearchIndexUnreadable');
+  }
+  if (trimmed === 'empty_file' || trimmed.startsWith('empty_file:')) {
+    return t('healthMsgEmptyFile');
+  }
+  if (
+    trimmed === 'missing_frontmatter'
+    || trimmed.startsWith('missing_frontmatter:')
+    || lower.includes('frontmatter is not valid yaml')
+  ) {
+    return t('healthMsgMissingFrontmatter');
+  }
+  if (trimmed === 'orphan_attachment' || trimmed.startsWith('orphan_attachment:')) {
+    return t('healthMsgOrphanAttachment');
+  }
+  return rawText;
+}
+
+function extractAnomalyPath(anomaly: Record<string, unknown>): string | null {
+  const direct = stringField(anomaly, 'path');
+  if (direct) return direct;
+  if (Array.isArray(anomaly.evidence)) {
+    for (const item of anomaly.evidence) {
+      if (isRecord(item)) {
+        const evidencePath = stringField(item, 'path');
+        if (evidencePath) return evidencePath;
+      }
+    }
+  }
+  return null;
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : [];
+}
+
+/**
+ * Why the CLI calls itself degraded. The CLI nests its lists under `health.data`
+ * and classifies them itself; anything it left unclassified counts as actionable.
+ */
+function extractHealthIssues(data: HealthResponse | undefined): {
+  actionable: HealthIssue[];
+  reminders: HealthIssue[];
+} {
+  const health = isRecord(data?.health) ? data.health : {};
+  const nested = isRecord(health.data) ? health.data : {};
+  const checks = Array.isArray(nested.checks) ? nested.checks.filter(isRecord) : [];
+  const reminders = new Set(stringList(nested.chronic_debt));
+  const actionable = new Set(
+    [...stringList(nested.actionable_issues), ...stringList(nested.issues), ...stringList(health.issues)]
+      .filter((text) => !reminders.has(text)),
+  );
+  const describe = (text: string): HealthIssue => ({
+    text,
+    labelKey: HEALTH_CHECK_LABELS[String(checks.find((check) => check.issue === text)?.name)],
+  });
+  return { actionable: [...actionable].map(describe), reminders: [...reminders].map(describe) };
+}
+
+/** Domains the index card owns; every other maintenance issue is about the data. */
+const INDEX_ISSUE_DOMAINS: ReadonlySet<unknown> = new Set(['index', 'search_index', 'layout']);
+
+function isIndexIssue(issue: Record<string, unknown>): boolean {
+  return INDEX_ISSUE_DOMAINS.has(issue.domain);
 }
 
 function hasEntityProfilesStaleName(record: Record<string, unknown>): boolean {
@@ -100,17 +209,26 @@ function hasIndexDiagnosticsAttention({
   indexCheck,
   verify,
   cacheDryRun,
+  maintenanceIssues,
   error,
 }: {
   indexCheck: IndexCheckResponse | undefined;
   verify: VerifyDiagnosticsResponse | undefined;
   cacheDryRun: CacheDryRunResponse | undefined;
+  maintenanceIssues: number;
   error: boolean;
 }): boolean {
-  const issues = normalizeIssues(indexCheck?.issues);
+  const issues = normalizeDiagnosticIssues(indexCheck?.issues);
   const verifyIssues = verify?.issues_count ?? 0;
   const cacheWouldRebuild = cacheDryRun?.cache_version?.would_rebuild === true;
-  return error || indexCheck?.healthy === false || issues.length > 0 || verifyIssues > 0 || cacheWouldRebuild;
+  return (
+    error
+    || indexCheck?.healthy === false
+    || issues.length > 0
+    || verifyIssues > 0
+    || cacheWouldRebuild
+    || maintenanceIssues > 0
+  );
 }
 
 function aggregateHealthState(baseState: HealthState, needsAttention: boolean): HealthState {
@@ -122,23 +240,22 @@ function aggregateHealthState(baseState: HealthState, needsAttention: boolean): 
  * HealthCenter — user-facing maintenance/health diagnostics surface.
  *
  * Shows healthy, degraded, CLI unavailable, data-audit warning,
- * loading, and retry/error states without hiding degraded health
- * and without blocking ordinary M1 write/search flows.
+ * loading, and error states without hiding degraded health
+ * and without blocking ordinary M1 write/search flows. Re-checking lives
+ * once in the DiagnosticCenterLayout header, for every diagnostic tab.
  */
 export default function HealthCenter() {
-  const { t } = useTranslation();
-  const queryClient = useQueryClient();
+  const { t, lang } = useTranslation();
 
   const {
     data: healthData,
     isLoading: healthLoading,
     isError: healthError,
-    isFetching: healthFetching,
   } = useHealthCheck();
 
   const {
     data: auditData,
-    isLoading: auditLoading,
+    isLoading: dataAuditLoading,
     isError: auditError,
   } = useDataAudit();
 
@@ -160,24 +277,67 @@ export default function HealthCenter() {
     isError: cacheDryRunError,
   } = useIndexCacheDryRun();
 
+  // Same source /maintenance/index reads: without it the health page could
+  // report "数据审计异常 0" while the index page lists repairable issues.
+  const {
+    data: maintenanceAuditData,
+    isLoading: maintenanceAuditLoading,
+    isError: maintenanceAuditError,
+  } = useMaintenanceAudit();
+  const auditLoading = dataAuditLoading || maintenanceAuditLoading;
+  const indexLoading = indexCheckLoading || verifyLoading || cacheDryRunLoading || maintenanceAuditLoading;
+
+  // Live progress for the "still verifying" phase across all 6 checks.
+  const checksTotal = 6;
+  const checksDone = [
+    !healthLoading,
+    !dataAuditLoading,
+    !indexCheckLoading,
+    !verifyLoading,
+    !cacheDryRunLoading,
+    !maintenanceAuditLoading,
+  ].filter(Boolean).length;
+
   const hostCapability = useHostAgentCapability();
 
-  function handleRetry() {
-    queryClient.invalidateQueries({ queryKey: ['health'] });
-    queryClient.invalidateQueries({ queryKey: ['index-diagnostics'] });
-  }
-
-  const auditAnomalyCount = auditData?.data?.anomalies?.length ?? 0;
+  const maintenanceIssues = Array.isArray(maintenanceAuditData?.issues)
+    ? maintenanceAuditData.issues
+    : [];
+  // Defense in depth behind the api-client guard: an audit payload that
+  // carries a failure envelope (`success: false` or any non-null `error`,
+  // including `{}`) is a failed audit — never "no issues".
+  const maintenanceAuditFailed =
+    maintenanceAuditError ||
+    (!!maintenanceAuditData && !isValidMaintenanceAudit(maintenanceAuditData));
+  const dataIssues = [
+    ...(auditData?.data?.anomalies ?? []),
+    ...maintenanceIssues.filter((issue) => !isIndexIssue(issue)),
+  ];
+  const auditAnomalyCount = dataIssues.length;
+  const auditFailed = auditError || auditData?.success === false || maintenanceAuditFailed;
   const auditHasAnomalies = auditData?.success === true && auditAnomalyCount > 0;
   const entityProfilesStaleHint = extractEntityProfilesStaleHint(healthData);
+  const entityProfilesStaleMessage = entityProfilesStaleHint
+    ? (lang === 'zh' && /[a-zA-Z]/.test(entityProfilesStaleHint.message ?? '')
+      ? t('entityProfilesStaleDesc')
+      : (entityProfilesStaleHint.message ?? t('entityProfilesStaleDesc')))
+    : '';
+  const healthIssues = extractHealthIssues(healthData);
+  const maintenanceIssueCount = maintenanceIssues.filter(isIndexIssue).length;
   const indexDiagnosticsNeedsAttention = hasIndexDiagnosticsAttention({
     indexCheck: indexCheckData,
     verify: verifyData,
     cacheDryRun: cacheDryRunData,
-    error: indexCheckError || verifyError || cacheDryRunError,
+    maintenanceIssues: maintenanceIssueCount,
+    error: indexCheckError || verifyError || cacheDryRunError || maintenanceAuditFailed,
   });
   const baseState = healthLoading ? 'loading' : classifyHealth(healthData, healthError);
-  const state = aggregateHealthState(baseState, auditHasAnomalies || indexDiagnosticsNeedsAttention);
+  const knownState = aggregateHealthState(
+    baseState,
+    auditHasAnomalies || auditFailed || indexDiagnosticsNeedsAttention,
+  );
+  // All clear is only said once every check is back.
+  const state = knownState === 'healthy' && (auditLoading || indexLoading) ? 'loading' : knownState;
 
   return (
     <>
@@ -193,7 +353,14 @@ export default function HealthCenter() {
           </span>
           <div className="flex-1 min-w-0">
             <StatusTitle state={state} t={t} />
-            <StatusDescription state={state} t={t} data={healthData} />
+            <StatusDescription
+              state={state}
+              t={t}
+              data={healthData}
+              needsAction={healthIssues.actionable.length > 0}
+              verifying={state === 'loading' && knownState === 'healthy'}
+              checks={{ done: checksDone, total: checksTotal }}
+            />
           </div>
         </div>
 
@@ -207,7 +374,7 @@ export default function HealthCenter() {
                 {healthData.package_version}
               </span>
               {healthData.compatible ? (
-                <span className="ml-1 text-xs text-green-400">✓</span>
+                <span className="ml-1 text-xs text-[var(--color-green)]">✓</span>
               ) : (
                 <span className="ml-1 text-xs text-[var(--color-coral)]">✗</span>
               )}
@@ -225,32 +392,33 @@ export default function HealthCenter() {
             <ul className="space-y-1">
               {(healthData.health.warnings as unknown[]).map((w, i) => (
                 <li key={i} className="text-sm text-[var(--color-secondary)] pl-6">
-                  {String(w)}
+                  {localizeHealthMessage(String(w), t)}
                 </li>
               ))}
             </ul>
           </div>
         )}
 
-        {healthData?.health?.issues && Array.isArray(healthData.health.issues) && healthData.health.issues.length > 0 && (
-          <div className="mt-4 pt-4 border-t border-white/[0.06]">
-            <h3 className="text-sm font-medium text-[var(--color-coral)] mb-2 flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-base">error</span>
-              {t('healthIssues')}
-            </h3>
-            <ul className="space-y-1">
-              {(healthData.health.issues as unknown[]).map((issue, i) => (
-                <li key={i} className="text-sm text-[var(--color-secondary)] pl-6">
-                  {String(issue)}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+        <HealthIssueList
+          title={t('healthIssuesActionable')}
+          issues={healthIssues.actionable}
+          tone="var(--color-coral)"
+          icon="error"
+          testId="health-issues-actionable"
+          t={t}
+        />
+        <HealthIssueList
+          title={t('healthIssuesReminders')}
+          issues={healthIssues.reminders}
+          tone="var(--color-secondary)"
+          icon="info"
+          testId="health-issues-reminders"
+          t={t}
+        />
 
         {entityProfilesStaleHint && (
           <div
-            className="mt-4 rounded-2xl border border-white/[0.08] bg-[var(--color-ether-surface-ghost)] p-4"
+            className="mt-4 border-t border-white/[0.06] pt-4"
             data-testid="entity-profiles-stale-hint"
           >
             <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[var(--color-amber)]">
@@ -258,9 +426,9 @@ export default function HealthCenter() {
               {t('entityProfilesStaleTitle')}
             </div>
             <p className="mb-3 text-sm text-[var(--color-secondary)]">
-              {entityProfilesStaleHint.message ?? t('entityProfilesStaleDesc')}
+              {entityProfilesStaleMessage}
             </p>
-            <code className="block rounded-lg border border-white/[0.08] px-3 py-2 text-xs text-[var(--color-primary)]">
+            <code className="block border-l-2 border-l-[var(--color-amber)]/45 pl-3 py-1 text-xs text-[var(--color-primary)]">
               {entityProfilesStaleHint.command}
             </code>
           </div>
@@ -275,10 +443,10 @@ export default function HealthCenter() {
           <div className="flex items-center gap-2 mb-4">
             <span
               className="material-symbols-outlined text-lg"
-              style={{ color: auditHasAnomalies ? 'var(--color-amber)' : 'var(--color-gold)' }}
+              style={{ color: auditHasAnomalies || auditFailed ? 'var(--color-amber)' : 'var(--color-gold)' }}
               data-testid="audit-status-icon"
             >
-              {auditHasAnomalies ? 'folder_off' : 'folder_verified'}
+              {auditHasAnomalies || auditFailed ? 'folder_off' : 'verified'}
             </span>
             <h2 className="text-base font-semibold text-[var(--color-primary)]">
               {t('healthDataAudit')}
@@ -288,14 +456,8 @@ export default function HealthCenter() {
             {t('healthDataAuditDesc')}
           </p>
 
-          {auditError && (
-            <div className="text-sm text-[var(--color-muted)]">
-              {t('healthErrorHint')}
-            </div>
-          )}
-
-          {auditData?.success === false && (
-            <div className="text-sm text-[var(--color-muted)]">
+          {auditFailed && (
+            <div className="text-sm text-[var(--color-muted)] mb-3" data-testid="audit-error-notice">
               {t('healthErrorHint')}
             </div>
           )}
@@ -309,7 +471,7 @@ export default function HealthCenter() {
                     {t('healthDataAuditFileCount')}
                   </div>
                   <div className="text-lg text-[var(--color-primary)]">
-                    {auditData.data.file_count ?? '—'}
+                    {auditData.data.file_count ?? indexCheckData?.file_count ?? '—'}
                   </div>
                 </div>
                 <div>
@@ -327,32 +489,35 @@ export default function HealthCenter() {
               </div>
 
               {/* Anomaly detail */}
-              {auditHasAnomalies && auditData.data.anomalies && (
+              {auditHasAnomalies && (
                 <div className="pt-4 border-t border-white/[0.06]">
                   <div className="text-sm text-[var(--color-amber)] mb-2" data-testid="audit-anomaly-warning">
                     {t('healthDataAuditWarning')}
                   </div>
                   <ul className="space-y-2">
-                    {auditData.data.anomalies.map((anomaly, i) => (
-                      <li
-                        key={i}
-                        className="text-sm text-[var(--color-secondary)] bg-[var(--color-ether-surface-ghost)] rounded-lg p-3"
-                      >
-                        <span className="text-[var(--color-amber)] font-medium">
-                          {String(anomaly.type ?? 'unknown')}
-                        </span>
-                        {anomaly.path && (
-                          <span className="ml-2 font-mono text-xs text-[var(--color-muted)]">
-                            {String(anomaly.path)}
+                    {dataIssues.map((anomaly, i) => {
+                      const anomalyPath = extractAnomalyPath(anomaly);
+                      return (
+                        <li
+                          key={i}
+                          className="border-l-2 border-l-[var(--color-amber)]/45 pl-3 text-sm text-[var(--color-secondary)]"
+                        >
+                          <span className="text-[var(--color-amber)] font-medium">
+                            {localizeHealthMessage(String(anomaly.message ?? anomaly.type ?? 'unknown'), t)}
                           </span>
-                        )}
-                      </li>
-                    ))}
+                          {anomalyPath && (
+                            <span className="ml-2 font-mono text-xs text-[var(--color-muted)]">
+                              {anomalyPath}
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}
 
-              {!auditHasAnomalies && (
+              {!auditHasAnomalies && !auditFailed && (
                 <div className="text-sm text-[var(--color-gold)]" data-testid="audit-clean">
                   {t('healthDataAuditClean')}
                 </div>
@@ -377,25 +542,10 @@ export default function HealthCenter() {
         indexCheck={indexCheckData}
         verify={verifyData}
         cacheDryRun={cacheDryRunData}
-        loading={indexCheckLoading || verifyLoading || cacheDryRunLoading}
-        error={indexCheckError || verifyError || cacheDryRunError}
+        maintenanceIssueCount={maintenanceIssueCount}
+        loading={indexLoading}
+        error={indexCheckError || verifyError || cacheDryRunError || maintenanceAuditFailed}
       />
-
-      {/* Retry button */}
-      <div className="flex justify-center">
-        <button
-          type="button"
-          onClick={handleRetry}
-          disabled={healthFetching}
-          className="px-6 py-2.5 rounded-xl text-sm font-medium transition-all duration-300
-            bg-[var(--color-ether-surface-ghost)] text-[var(--color-secondary)] border border-white/[0.08]
-            hover:bg-[var(--color-ether-control)] hover:text-[var(--color-primary)]
-            disabled:opacity-50 disabled:cursor-not-allowed"
-          data-testid="health-retry-button"
-        >
-          {healthFetching ? t('healthRetrying') : t('healthRetry')}
-        </button>
-      </div>
     </>
   );
 }
@@ -405,9 +555,9 @@ function AiPlusConnectionCard({
   t,
 }: {
   capability: HostAgentCapability;
-  t: (key: string) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
 }) {
-  const state = getStarweaveConnectionState(capability);
+  const state = getOrbitConnectionState(capability);
   const isConnected = state === 'online';
   const isChecking = state === 'checking';
   const statusKey = isConnected
@@ -438,12 +588,14 @@ function AiPlusConnectionCard({
                 {t('aiPlusConnectionTitle')}
               </h2>
               <span
-                className="rounded-full border px-2 py-1 text-xs font-semibold uppercase tracking-[0.08em]"
-                style={{
-                  borderColor: getAiPlusStatusBorderColor(state),
-                  color: getAiPlusStatusColor(state),
-                }}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.08em]"
+                style={{ color: getAiPlusStatusColor(state) }}
               >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: getAiPlusStatusColor(state) }}
+                  aria-hidden="true"
+                />
                 {t(statusKey)}
               </span>
             </div>
@@ -455,7 +607,7 @@ function AiPlusConnectionCard({
                 to="/maintenance/host-agent"
                 className="mt-3 inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-[0.08em] text-[var(--color-cyan)] hover:text-[var(--color-primary)]"
               >
-                {t('starweaveConnectGuideLink')}
+                {t('orbitConnectGuideLink')}
                 <span className="material-symbols-outlined text-sm" aria-hidden="true">chevron_right</span>
               </Link>
             )}
@@ -466,16 +618,10 @@ function AiPlusConnectionCard({
   );
 }
 
-function getAiPlusStatusColor(state: StarweaveConnectionState): string {
+function getAiPlusStatusColor(state: OrbitConnectionState): string {
   if (state === 'online') return 'var(--color-green)';
   if (state === 'checking') return 'var(--color-muted)';
   return 'var(--color-secondary)';
-}
-
-function getAiPlusStatusBorderColor(state: StarweaveConnectionState): string {
-  if (state === 'online') return 'var(--color-green-60)';
-  if (state === 'checking') return 'rgba(255,255,255,0.16)';
-  return 'rgba(255,255,255,0.14)';
 }
 
 function IndexDiagnosticsCard({
@@ -483,20 +629,28 @@ function IndexDiagnosticsCard({
   indexCheck,
   verify,
   cacheDryRun,
+  maintenanceIssueCount,
   loading,
   error,
 }: {
-  t: (key: string) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   indexCheck: IndexCheckResponse | undefined;
   verify: VerifyDiagnosticsResponse | undefined;
   cacheDryRun: CacheDryRunResponse | undefined;
+  maintenanceIssueCount: number;
   loading: boolean;
   error: boolean;
 }) {
-  const issues = normalizeIssues(indexCheck?.issues);
+  const issues = normalizeDiagnosticIssues(indexCheck?.issues);
   const verifyIssues = verify?.issues_count ?? 0;
   const cacheWouldRebuild = cacheDryRun?.cache_version?.would_rebuild === true;
-  const needsAttention = hasIndexDiagnosticsAttention({ indexCheck, verify, cacheDryRun, error });
+  const needsAttention = hasIndexDiagnosticsAttention({
+    indexCheck,
+    verify,
+    cacheDryRun,
+    maintenanceIssues: maintenanceIssueCount,
+    error,
+  });
 
   return (
     <div data-testid="index-diagnostics-card">
@@ -533,13 +687,12 @@ function IndexDiagnosticsCard({
                 {needsAttention ? t('indexNeedsAttention') : t('indexHealthy')}
               </div>
             </div>
-            <div>
-              <div className="text-xs text-[var(--color-muted)] uppercase tracking-wider mb-1">
-                {t('indexCounts')}
-              </div>
-              <div className="text-sm text-[var(--color-secondary)]">
-                <span>FTS: {indexCheck?.fts_count ?? '-'}</span>
-              </div>
+            <div
+              className="self-end text-sm text-[var(--color-secondary)]"
+              data-testid="maintenance-audit-issue-count"
+              style={{ color: maintenanceIssueCount > 0 ? 'var(--color-amber)' : undefined }}
+            >
+              {t('indexDiagnosticsIssueCount', { count: maintenanceIssueCount })}
             </div>
           </div>
 
@@ -558,53 +711,38 @@ function IndexDiagnosticsCard({
                 {issues.map((issue, index) => (
                   <li
                     key={`${issue}-${index}`}
-                    className="text-sm text-[var(--color-secondary)] bg-[var(--color-ether-surface-ghost)] rounded-lg p-3"
+                    className="border-l-2 border-l-[var(--color-amber)]/45 pl-3 text-sm text-[var(--color-secondary)]"
                   >
-                    {issue}
+                    {localizeHealthMessage(issue, t)}
                   </li>
                 ))}
               </ul>
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm text-[var(--color-secondary)] mb-4">
-            <div className="bg-[var(--color-ether-surface-ghost)] rounded-lg p-3">
-              Verify issues: {verifyIssues}
+          {/* Raw telemetry stays one click away instead of staring at the user. */}
+          <details className="mb-4 border-t border-white/[0.06] pt-3" data-testid="health-technical-details">
+            <summary className="cursor-pointer select-none text-xs uppercase tracking-wider text-[var(--color-muted)] transition-colors hover:text-[var(--color-secondary)]">
+              {t('healthTechnicalDetailsToggle')}
+            </summary>
+            <div className="mt-3 grid grid-cols-1 gap-2 text-sm text-[var(--color-secondary)] sm:grid-cols-2">
+              <div>
+                {t('healthTelemetryFts', { value: indexCheck?.fts_count ?? '-' })}
+              </div>
+              <div>
+                {t('healthTelemetryVerifyIssues', { value: verifyIssues })}
+              </div>
+              <div>
+                {t('healthTelemetryCacheDryRun', {
+                  state: cacheWouldRebuild
+                    ? t('healthTelemetryCacheWouldRebuild')
+                    : t('healthTelemetryCacheNoRebuild'),
+                })}
+              </div>
             </div>
-            <div className="bg-[var(--color-ether-surface-ghost)] rounded-lg p-3">
-              Cache dry-run: {cacheWouldRebuild ? 'would rebuild' : 'no rebuild'}
-            </div>
-          </div>
+          </details>
 
-          <div className="pt-4 border-t border-white/[0.06]">
-            <div className="text-sm text-[var(--color-coral)] mb-2">
-              {t('indexRepairBlocked')}
-            </div>
-            <p className="text-sm text-[var(--color-secondary)] mb-3">
-              {t('indexRepairBlockedDesc')}{' '}
-              <span className="font-mono text-[var(--color-primary)]">
-                {INDEX_REPAIR_CAPABILITY}
-              </span>
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled
-                data-testid="index-rebuild-blocked"
-                className="px-4 py-2 rounded-lg text-sm border border-white/[0.08] text-[var(--color-muted)] bg-[var(--color-ether-surface-ghost)] disabled:cursor-not-allowed"
-              >
-                {t('indexRebuildBlocked')}
-              </button>
-              <button
-                type="button"
-                disabled
-                data-testid="index-tree-rebuild-blocked"
-                className="px-4 py-2 rounded-lg text-sm border border-white/[0.08] text-[var(--color-muted)] bg-[var(--color-ether-surface-ghost)] disabled:cursor-not-allowed"
-              >
-                {t('indexTreeRebuildBlocked')}
-              </button>
-            </div>
-          </div>
+          <IndexRebuildSection />
         </>
       )}
     </GlassCard>
@@ -612,15 +750,113 @@ function IndexDiagnosticsCard({
   );
 }
 
-function normalizeIssues(
-  issues: Array<string | Record<string, unknown>> | undefined,
-): string[] {
-  if (!issues) return [];
-  return issues.map((issue) => {
-    if (typeof issue === 'string') return issue;
-    const message = issue.message ?? issue.type ?? issue.name ?? JSON.stringify(issue);
-    return String(message);
-  });
+function IndexRebuildSection() {
+  const { t } = useTranslation();
+  const rebuildMutation = useIndexRebuild();
+  // `isPending` only disables the button after a render; a double click beats it.
+  const inFlightRef = useRef(false);
+  const handleRebuild = () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    rebuildMutation.mutate(true, {
+      onSettled: () => {
+        inFlightRef.current = false;
+      },
+    });
+  };
+  const outcome = rebuildMutation.data;
+  const ftsOk = outcome?.fts?.success;
+  const indexBOk = outcome?.index_b?.success;
+  const warnings = outcome?.warnings ?? [];
+
+  return (
+    <div className="pt-4 border-t border-white/[0.06]" data-testid="index-rebuild-section">
+      <p className="text-sm text-[var(--color-secondary)] mb-3">
+        {t('indexRebuildHint')}
+      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={rebuildMutation.isPending}
+          onClick={handleRebuild}
+          data-testid="index-rebuild-button"
+          data-action-state={rebuildMutation.isPending ? 'pending' : outcome?.success ? 'success' : 'idle'}
+          className="li-action-btn cursor-pointer rounded-lg border border-[var(--color-gold)]/35 bg-[var(--color-gold-10)] px-4 py-2 text-sm text-[var(--color-gold)] hover:border-[var(--color-gold)]/60 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {rebuildMutation.isPending ? t('indexRebuildRunning') : t('indexRebuildAction')}
+        </button>
+      </div>
+      {rebuildMutation.isError && (
+        <p className="mt-3 text-xs text-[var(--color-coral)]" data-testid="index-rebuild-error">
+          {t('indexRebuildFailed')}:{' '}
+          {rebuildMutation.error instanceof Error ? rebuildMutation.error.message : String(rebuildMutation.error)}
+        </p>
+      )}
+      {outcome && (
+        <div
+          className="mt-3 space-y-1 border-l-2 border-l-white/[0.12] pl-3 text-xs text-[var(--color-secondary)]"
+          data-testid="index-rebuild-outcome"
+        >
+          <div className={outcome.success ? 'text-[var(--color-green)]' : 'text-[var(--color-coral)]'}>
+            {outcome.success ? t('indexRebuildSuccess') : t('indexRebuildFailed')}
+            {typeof outcome.duration_seconds === 'number' ? ` · ${outcome.duration_seconds.toFixed(2)}s` : ''}
+          </div>
+          <div>
+            {ftsOk === true
+              ? t('indexRebuildFtsOk', { count: outcome.fts?.total ?? 0 })
+              : ftsOk === false
+                ? t('indexRebuildFtsFailed', { reason: outcome.fts?.error ?? t('indexRebuildFailed') })
+                : t('indexRebuildFtsUnknown')}
+            {' · '}
+            {indexBOk === true
+              ? t('indexRebuildIndexBOk')
+              : indexBOk === false
+                ? t('indexRebuildIndexBFailed')
+                : t('indexRebuildIndexBUnknown')}
+          </div>
+          {warnings.length > 0 && (
+            <div className="text-[var(--color-amber)]" data-testid="index-rebuild-warnings">
+              {warnings.join(' · ')}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function HealthIssueList({
+  title,
+  issues,
+  tone,
+  icon,
+  testId,
+  t,
+}: {
+  title: string;
+  issues: HealthIssue[];
+  tone: string;
+  icon: string;
+  testId: string;
+  t: (key: string, options?: Record<string, unknown>) => string;
+}) {
+  if (issues.length === 0) return null;
+  return (
+    <div className="mt-4 pt-4 border-t border-white/[0.06]" data-testid={testId}>
+      <h3 className="text-sm font-medium mb-2 flex items-center gap-1.5" style={{ color: tone }}>
+        <span className="material-symbols-outlined text-base">{icon}</span>
+        {title}
+      </h3>
+      <ul className="space-y-1">
+        {issues.map(({ text, labelKey }) => (
+          <li key={text} className="text-sm text-[var(--color-secondary)] pl-6 break-words">
+            {labelKey && <span className="mr-2 text-[var(--color-primary)]">{t(labelKey)}</span>}
+            {localizeHealthMessage(text, t)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 function StatusTitle({
@@ -628,7 +864,7 @@ function StatusTitle({
   t,
 }: {
   state: HealthState;
-  t: (key: string) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
 }) {
   const titleKey: Record<HealthState, string> = {
     healthy: 'healthHealthy',
@@ -649,24 +885,34 @@ function StatusDescription({
   state,
   t,
   data,
+  needsAction,
+  verifying = false,
+  checks,
 }: {
   state: HealthState;
-  t: (key: string) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   data: HealthResponse | undefined;
+  needsAction: boolean;
+  /** Primary health is back but secondary checks are still running. */
+  verifying?: boolean;
+  checks?: { done: number; total: number };
 }) {
   const descKey: Record<HealthState, string> = {
     healthy: 'healthHealthyDesc',
     attention: 'healthNeedsAttentionDesc',
-    degraded: 'healthDegradedDesc',
+    degraded: needsAction || data?.error ? 'healthDegradedActionDesc' : 'healthDegradedDesc',
     unavailable: 'healthUnavailableDesc',
     loading: 'healthLoading',
     error: 'healthErrorHint',
   };
+  const isVerifying = state === 'loading' && verifying;
 
   return (
-    <p className="text-sm text-[var(--color-secondary)] mt-1">
-      {t(descKey[state])}
-      {state === 'unavailable' && data?.error && (
+    <p className="text-sm text-[var(--color-secondary)] mt-1" data-testid={isVerifying ? 'health-verifying-details' : undefined}>
+      {isVerifying && checks
+        ? t('healthVerifyingDetails', { done: checks.done, total: checks.total })
+        : t(descKey[state])}
+      {(state === 'unavailable' || state === 'degraded') && data?.error && (
         <span className="block mt-1 text-xs text-[var(--color-muted)] font-mono">
           {String(data.error.message ?? '')}
         </span>

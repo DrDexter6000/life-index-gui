@@ -20,8 +20,8 @@ def _health_handshake(*, journal_count: int = 501) -> dict:
         "status": "ok",
         "cli_available": True,
         "compatible": True,
-        "package_version": "1.4.5",
-        "repo_version": "1.4.5",
+        "package_version": "2.1.0",
+        "repo_version": "2.1.0",
         "health": {
             "success": True,
             "schema_version": "m16.health.v0",

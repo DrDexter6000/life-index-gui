@@ -92,6 +92,7 @@ __pycache__/
 # transient dev-server pid files
 *.pid
 .wao/
+.wao-worktrees/
 
 # Git LFS installs these into the configured hooks path locally.
 dev/hooks/post-checkout

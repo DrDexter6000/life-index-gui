@@ -23,5 +23,35 @@
     "token": "extensions.colorMeta.lavender.tonalRamp.6",
     "cssVar": "--color-lavender",
     "expectIn": "src/styles/tailwind.css"
+  },
+  {
+    "token": "extensions.motionTiers.symmetricEasing",
+    "cssVar": "--ease-symmetric",
+    "expectIn": "src/styles/tailwind.css"
+  },
+  {
+    "token": "extensions.layoutMeta.writeEditorMinHeight",
+    "cssVar": "--write-editor-min-height",
+    "expectIn": "src/styles/tailwind.css"
+  },
+  {
+    "token": "extensions.surfaceMeta.etherSurface",
+    "cssVar": "--color-ether-surface",
+    "expectIn": "src/styles/tailwind.css"
+  },
+  {
+    "token": "extensions.surfaceMeta.slabSurface",
+    "cssVar": "--color-slab-surface",
+    "expectIn": "src/styles/tailwind.css"
+  },
+  {
+    "token": "extensions.surfaceMeta.slabRadius",
+    "cssVar": "--radius-slab",
+    "expectIn": "src/styles/tailwind.css"
+  },
+  {
+    "token": "extensions.surfaceMeta.hairline",
+    "cssVar": "--color-hairline",
+    "expectIn": "src/styles/tailwind.css"
   }
 ]

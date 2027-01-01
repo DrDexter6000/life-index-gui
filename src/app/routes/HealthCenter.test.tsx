@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
-import HealthCenter from './HealthCenter';
+import i18n from '@/i18n';
+import HealthCenter, { localizeHealthMessage } from './HealthCenter';
 
 // Mock hooks — configured per test
 const mockUseHealthCheck = vi.fn();
@@ -10,14 +11,16 @@ const mockUseDataAudit = vi.fn();
 const mockUseIndexCheck = vi.fn();
 const mockUseIndexVerify = vi.fn();
 const mockUseIndexCacheDryRun = vi.fn();
-const mockUseEntityStats = vi.fn();
-const mockUseEntityList = vi.fn();
-const mockUseEntityCheck = vi.fn();
-const mockUseEntityAudit = vi.fn();
-const mockUseEntityReview = vi.fn();
-const mockUseEntityCandidateEdges = vi.fn();
+const mockIndexRebuildMutate = vi.fn();
+const mockUseIndexRebuild = vi.fn(() => ({
+  mutate: mockIndexRebuildMutate,
+  isPending: false,
+  isError: false,
+  error: null as unknown,
+  data: undefined as Record<string, unknown> | undefined,
+}));
+const mockUseMaintenanceAudit = vi.fn();
 const mockUseHostAgentCapability = vi.fn();
-const mockInvalidateQueries = vi.fn();
 
 vi.mock('@/hooks/useJournals', () => ({
   useHealthCheck: () => mockUseHealthCheck(),
@@ -25,27 +28,16 @@ vi.mock('@/hooks/useJournals', () => ({
   useIndexCheck: () => mockUseIndexCheck(),
   useIndexVerify: () => mockUseIndexVerify(),
   useIndexCacheDryRun: () => mockUseIndexCacheDryRun(),
-  useEntityStats: () => mockUseEntityStats(),
-  useEntityList: () => mockUseEntityList(),
-  useEntityCheck: () => mockUseEntityCheck(),
-  useEntityAudit: () => mockUseEntityAudit(),
-  useEntityReview: () => mockUseEntityReview(),
-  useEntityCandidateEdges: () => mockUseEntityCandidateEdges(),
+  useIndexRebuild: () => mockUseIndexRebuild(),
+}));
+
+vi.mock('@/hooks/useMaintenanceRepair', () => ({
+  useMaintenanceAudit: () => mockUseMaintenanceAudit(),
 }));
 
 vi.mock('@/hooks/useHostAgent', () => ({
   useHostAgentCapability: () => mockUseHostAgentCapability(),
 }));
-
-vi.mock('@tanstack/react-query', async () => {
-  const actual = await vi.importActual('@tanstack/react-query');
-  return {
-    ...actual,
-    useQueryClient: () => ({
-      invalidateQueries: mockInvalidateQueries,
-    }),
-  };
-});
 
 function renderHealthCenter() {
   const queryClient = new QueryClient({
@@ -326,6 +318,7 @@ beforeEach(() => {
   mockUseIndexCheck.mockReturnValue(cleanIndexCheck);
   mockUseIndexVerify.mockReturnValue(cleanIndexVerify);
   mockUseIndexCacheDryRun.mockReturnValue(cleanCacheDryRun);
+  mockUseMaintenanceAudit.mockReturnValue({ data: undefined, isLoading: false, isError: false });
   mockUseHostAgentCapability.mockReturnValue(hostAgentOffline);
 });
 
@@ -336,11 +329,33 @@ describe('HealthCenter', () => {
     expect(screen.getByTestId('health-status-title').textContent).toContain('一切正常');
   });
 
-  it('keeps healthy copy scoped to the CLI core engine without promising every feature', () => {
+  it('does not say all is well while a check is still running, but shows a found problem at once', () => {
+    mockUseMaintenanceAudit.mockReturnValue({ data: undefined, isLoading: true, isError: false });
+    const { unmount } = renderHealthCenter();
+    expect(screen.queryByText('一切正常')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('audit-clean')).not.toBeInTheDocument();
+    unmount();
+
+    mockUseIndexCheck.mockReturnValue(indexCheckWarning);
+    renderHealthCenter();
+    expect(screen.getByTestId('health-status-icon')).not.toHaveTextContent('hourglass');
+    expect(screen.getByTestId('health-status-title')).not.toHaveTextContent('正在加载');
+  });
+
+  it('states the healthy verdict in plain diary language without promising every feature', () => {
     renderHealthCenter();
 
-    expect(screen.getByText(/CLI 核心引擎运行正常/)).toBeInTheDocument();
+    expect(screen.getByText(/日记档案一切正常，不需要你做任何事/)).toBeInTheDocument();
     expect(screen.queryByText(/所有功能可用|All features are available/)).not.toBeInTheDocument();
+  });
+
+  it('shows live verification progress while secondary checks finish, without claiming healthy', () => {
+    // Primary health and 4 other checks are back; maintenance audit is still running → 5/6 done.
+    mockUseMaintenanceAudit.mockReturnValue({ data: undefined, isLoading: true, isError: false });
+    renderHealthCenter();
+
+    expect(screen.getByTestId('health-verifying-details')).toHaveTextContent('5/6');
+    expect(screen.getByTestId('health-status-title').textContent).not.toContain('一切正常');
   });
 
   it('renders host-agent AI+ as a neutral disconnected capability state', () => {
@@ -351,7 +366,7 @@ describe('HealthCenter', () => {
     expect(card).toHaveTextContent('未连接');
     expect(card).toHaveTextContent('智能元数据');
     expect(card).toHaveTextContent('关键词搜索');
-    expect(within(card).getByRole('link', { name: /如何连接宿主 agent/i })).toHaveAttribute('href', '/maintenance/host-agent');
+    expect(within(card).getByRole('link', { name: /连接你的 AI 伴侣/i })).toHaveAttribute('href', '/maintenance/host-agent');
   });
 
   it('renders host-agent AI+ as connected from the shared capability state', () => {
@@ -376,12 +391,73 @@ describe('HealthCenter', () => {
     expect(screen.getByTestId('health-status-title').textContent).not.toContain('一切正常');
   });
 
-  it('renders degraded state with warning icon and warnings list', () => {
+  it('renders degraded state with warning icon and localized warnings list', () => {
     mockUseHealthCheck.mockReturnValue(degradedHealth);
     renderHealthCenter();
     expect(screen.getByTestId('health-status-icon').textContent).toContain('warning');
     expect(screen.getByTestId('health-status-title').textContent).toContain('状态降级');
-    expect(screen.getByText('stale_index_tree')).toBeInTheDocument();
+    expect(screen.getByText('搜索或目录索引尚未更新，可在下方索引诊断中重建索引')).toBeInTheDocument();
+    expect(screen.queryByText('stale_index_tree')).not.toBeInTheDocument();
+  });
+
+  // Real `life-index health` shape: issues live under health.data, not health.
+  function degradedWith(data: Record<string, unknown>) {
+    return {
+      ...degradedHealth,
+      data: {
+        ...degradedHealth.data,
+        health: { success: true, schema_version: 'm16.health.v0', data: { status: 'degraded', ...data } },
+      },
+    };
+  }
+
+  it('says why the CLI is degraded, separating problems from non-urgent reminders', () => {
+    const indexIssue = 'Search index is unreadable or corrupt. Run: life-index index --rebuild';
+    const entityIssue = 'Entity graph error: invalid entity graph YAML';
+    mockUseHealthCheck.mockReturnValue(degradedWith({
+      checks: [
+        { name: 'search_index', status: 'warning', issue: indexIssue, issue_class: 'actionable' },
+        { name: 'entity_graph', status: 'warning', issue: entityIssue, issue_class: 'chronic_debt' },
+      ],
+      issues: [indexIssue, entityIssue],
+      actionable_issues: [indexIssue],
+      chronic_debt: [entityIssue],
+    }));
+    renderHealthCenter();
+
+    const problems = screen.getByTestId('health-issues-actionable');
+    expect(problems).toHaveTextContent('搜索索引');
+    expect(problems).toHaveTextContent('搜索索引无法读取或已损坏');
+    expect(problems.textContent).not.toContain(indexIssue);
+    expect(problems).not.toHaveTextContent(entityIssue);
+    const reminders = screen.getByTestId('health-issues-reminders');
+    expect(reminders).toHaveTextContent('实体图谱');
+    expect(reminders).toHaveTextContent(entityIssue);
+    // A broken index must not sit under a promise that search still works.
+    expect(screen.queryByText(/写作和搜索仍可正常使用/)).not.toBeInTheDocument();
+  });
+
+  it('shows only reminders when nothing needs action, and keeps issues the CLI did not classify', () => {
+    mockUseHealthCheck.mockReturnValue(degradedWith({ issues: ['Reminder A'], chronic_debt: ['Reminder A'], actionable_issues: [] }));
+    const { unmount } = renderHealthCenter();
+    expect(screen.getByTestId('health-issues-reminders')).toHaveTextContent('Reminder A');
+    expect(screen.queryByTestId('health-issues-actionable')).not.toBeInTheDocument();
+    expect(screen.getByText(/写作和搜索仍可正常使用/)).toBeInTheDocument();
+    unmount();
+
+    mockUseHealthCheck.mockReturnValue(degradedWith({ issues: ['Unclassified B'] }));
+    renderHealthCenter();
+    expect(screen.getByTestId('health-issues-actionable')).toHaveTextContent('Unclassified B');
+  });
+
+  it('shows the CLI error when the health command itself failed', () => {
+    mockUseHealthCheck.mockReturnValue({
+      ...degradedHealth,
+      data: { ...degradedHealth.data, health: null, error: { returncode: 1, message: 'health command crashed' } },
+    });
+    renderHealthCenter();
+    expect(screen.getByText('health command crashed')).toBeInTheDocument();
+    expect(screen.queryByText(/写作和搜索仍可正常使用/)).not.toBeInTheDocument();
   });
 
   it('renders entity profile stale maintenance hint as informational command', () => {
@@ -394,13 +470,34 @@ describe('HealthCenter', () => {
     expect(screen.queryByText('entity_profiles_stale')).not.toBeInTheDocument();
   });
 
-  it('renders entity profile stale maintenance hint from nested health data events', () => {
+  it('prefers localized entityProfilesStaleDesc over English hint message in Chinese UI', () => {
     mockUseHealthCheck.mockReturnValue(entityProfilesStaleNestedDataHealth);
     renderHealthCenter();
 
-    expect(screen.getByTestId('entity-profiles-stale-hint')).toHaveTextContent('实体档案需要重建');
-    expect(screen.getByTestId('entity-profiles-stale-hint')).toHaveTextContent('life-index abstract --entities');
-    expect(screen.getByTestId('entity-profiles-stale-hint')).toHaveTextContent('Nested entity profile docs are stale.');
+    const hint = screen.getByTestId('entity-profiles-stale-hint');
+    expect(hint).toHaveTextContent('实体档案需要重建');
+    expect(hint).toHaveTextContent('life-index abstract --entities');
+    expect(hint).toHaveTextContent('可在准备好后重建派生的实体档案文档。');
+    expect(hint).not.toHaveTextContent('Nested entity profile docs are stale.');
+  });
+
+  it('keeps Chinese entity stale messages verbatim in Chinese UI', () => {
+    mockUseHealthCheck.mockReturnValue({
+      ...entityProfilesStaleHealth,
+      data: {
+        ...entityProfilesStaleHealth.data,
+        health: {
+          ...entityProfilesStaleHealth.data.health,
+          events: [{
+            type: 'entity_profiles_stale',
+            message: '实体档案文档尚未更新，可在空闲时重建。',
+            suggested_command: 'life-index abstract --entities',
+          }],
+        },
+      },
+    });
+    renderHealthCenter();
+    expect(screen.getByTestId('entity-profiles-stale-hint')).toHaveTextContent('实体档案文档尚未更新，可在空闲时重建。');
   });
 
   it('does not render entity profile stale maintenance hint when health has no stale event', () => {
@@ -452,17 +549,80 @@ describe('HealthCenter', () => {
     expect(screen.getByTestId('audit-anomaly-warning')).toBeInTheDocument();
   });
 
-  it('handles audit failure gracefully', () => {
+  it('handles audit failure gracefully without claiming everything is healthy', () => {
     mockUseDataAudit.mockReturnValue(failedAudit);
     renderHealthCenter();
-    expect(screen.getByText('无法获取健康状态，请稍后重试。')).toBeInTheDocument();
+    expect(screen.getByTestId('audit-error-notice')).toHaveTextContent('无法获取健康状态，请稍后重试。');
+    expect(screen.getByTestId('health-status-title').textContent).toContain('需要关注');
+    expect(screen.getByTestId('health-status-title').textContent).not.toContain('一切正常');
   });
 
-  it('retry button invalidates health queries', () => {
+  it('switches overall verdict to needs attention when maintenance audit errors', () => {
+    mockUseMaintenanceAudit.mockReturnValue({ data: undefined, isLoading: false, isError: true });
     renderHealthCenter();
-    const retryBtn = screen.getByTestId('health-retry-button');
-    fireEvent.click(retryBtn);
-    expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ['health'] });
+    expect(screen.getByTestId('health-status-title').textContent).toContain('需要关注');
+    expect(screen.getByTestId('health-status-title').textContent).not.toContain('一切正常');
+    expect(screen.getByTestId('audit-error-notice')).toBeInTheDocument();
+    expect(screen.queryByTestId('audit-clean')).not.toBeInTheDocument();
+  });
+
+  // ── Audit failure envelope: defense in depth behind the api-client guard ──
+
+  it.each([
+    [
+      'success: false with a structured error and issues: []',
+      { schema_version: 'm33.maintenance_audit.v0', issues: [], success: false, error: { code: 'maintenance-audit-unavailable', message: '' } },
+    ],
+    [
+      'success: false with a string error',
+      { schema_version: 'm33.maintenance_audit.v0', issues: [], success: false, error: 'maintenance-audit-unavailable' },
+    ],
+    [
+      'success: false with a null error',
+      { schema_version: 'm33.maintenance_audit.v0', issues: [], success: false, error: null },
+    ],
+    [
+      'an empty-object error beside success: true',
+      { schema_version: 'm33.maintenance_audit.v0', issues: [], success: true, error: {} },
+    ],
+  ])(
+    'never renders "all good / 0 anomalies" for a maintenance audit failure envelope (%s)',
+    (_label, data) => {
+      // Regression: this exact payload parsed cleanly and the page said all is well.
+      mockUseMaintenanceAudit.mockReturnValue({ data, isLoading: false, isError: false });
+      renderHealthCenter();
+
+      expect(screen.getByTestId('health-status-title').textContent).toContain('需要关注');
+      expect(screen.getByTestId('health-status-title').textContent).not.toContain('一切正常');
+      expect(screen.getByTestId('audit-error-notice')).toHaveTextContent('无法获取健康状态，请稍后重试。');
+      expect(screen.queryByTestId('audit-clean')).not.toBeInTheDocument();
+      expect(screen.queryByText('未发现异常')).not.toBeInTheDocument();
+      expect(screen.getByText('无法获取索引诊断，请稍后重试。')).toBeInTheDocument();
+    },
+  );
+
+  it('still renders a clean, explicitly successful maintenance audit as healthy', () => {
+    mockUseMaintenanceAudit.mockReturnValue({
+      data: { schema_version: 'm33.maintenance_audit.v0', issues: [], success: true, error: null },
+      isLoading: false,
+      isError: false,
+    });
+    renderHealthCenter();
+
+    expect(screen.getByTestId('health-status-title').textContent).toContain('一切正常');
+    expect(screen.getByTestId('audit-clean')).toBeInTheDocument();
+    expect(screen.getByTestId('maintenance-audit-issue-count')).toHaveTextContent('0');
+  });
+
+  it('leaves re-checking to the diagnostic center header instead of a second button at the page bottom', () => {
+    const { container } = renderHealthCenter();
+
+    expect(screen.queryByTestId('health-retry-button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重新检查' })).not.toBeInTheDocument();
+    expect(screen.queryByText('重新检查')).not.toBeInTheDocument();
+    expect(screen.queryByText('正在重新检查...')).not.toBeInTheDocument();
+    // Nothing follows the index diagnostics card any more — the retry row is gone.
+    expect(container.lastElementChild).toBe(screen.getByTestId('index-diagnostics-card'));
   });
 
   it('shows version when CLI is available', () => {
@@ -492,18 +652,289 @@ describe('HealthCenter', () => {
     expect(screen.getByTestId('index-health-state').textContent).toContain('需要关注');
     expect(screen.getByText('manifest missing')).toBeInTheDocument();
     expect(screen.getByText('vector index stale')).toBeInTheDocument();
-    expect(screen.getByText('FTS: 12')).toBeInTheDocument();
     expect(screen.queryByText('Vector: 10')).not.toBeInTheDocument();
-    expect(screen.getByText('Verify issues: 1')).toBeInTheDocument();
-    expect(screen.getByText('Cache dry-run: would rebuild')).toBeInTheDocument();
+    expect(screen.getByTestId('maintenance-audit-issue-count')).toHaveTextContent('0');
   });
 
-  it('keeps index repair controls disabled with the CLI capability request reference', () => {
+  it('keeps raw index telemetry localized and tucked behind a collapsible details block', () => {
+    mockUseIndexCheck.mockReturnValue(indexCheckWarning);
+    mockUseIndexVerify.mockReturnValue(indexVerifyWarning);
+    mockUseIndexCacheDryRun.mockReturnValue(cacheDryRunWarning);
+
     renderHealthCenter();
 
-    expect(screen.getByText('CLI-REQ-2026-05-28-006')).toBeInTheDocument();
-    expect(screen.getByTestId('index-rebuild-blocked')).toBeDisabled();
-    expect(screen.getByTestId('index-tree-rebuild-blocked')).toBeDisabled();
+    const details = screen.getByTestId('health-technical-details');
+    expect(screen.getByText('展开技术细节')).toBeInTheDocument();
+    expect(details).toHaveTextContent('全文搜索条目数（FTS）：12');
+    expect(details).toHaveTextContent('完整性校验待处理项：1');
+    expect(details).toHaveTextContent('缓存演练：需要重建');
+    // The old hardcoded English telemetry lines are gone from the calm view.
+    expect(screen.queryByText('FTS: 12')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Verify issues:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Cache dry-run:/)).not.toBeInTheDocument();
   });
 
+  it('exposes desktop index rebuild action and retires legacy blocked placeholders', () => {
+    mockIndexRebuildMutate.mockClear();
+    mockUseIndexRebuild.mockReturnValue({
+      mutate: mockIndexRebuildMutate,
+      isPending: false,
+      isError: false,
+      error: null,
+      data: {
+        success: true,
+        rebuild: true,
+        fts: { success: true, total: 42, error: null },
+        index_b: { success: true, fresh: true },
+        warnings: [],
+        duration_seconds: 0.48,
+      },
+    });
+    renderHealthCenter();
+
+    expect(screen.queryByText('CLI-REQ-2026-05-28-006')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('index-rebuild-blocked')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('index-tree-rebuild-blocked')).not.toBeInTheDocument();
+
+    const rebuildBtn = screen.getByTestId('index-rebuild-button');
+    expect(rebuildBtn).toBeEnabled();
+    fireEvent.click(rebuildBtn);
+    expect(mockIndexRebuildMutate).toHaveBeenCalledWith(true, expect.anything());
+
+    const outcome = screen.getByTestId('index-rebuild-outcome');
+    expect(outcome).toHaveTextContent('全文搜索索引：正常（42 篇）');
+    expect(outcome).toHaveTextContent('目录索引：正常');
+  });
+
+  it('shows the maintenance-audit issue count so a clean audit never hides index problems', () => {
+    // Regression: /maintenance/index reported 17 issues while the health page
+    // showed "异常项 0" — the health page never fetched the maintenance audit.
+    mockUseMaintenanceAudit.mockReturnValue({
+      data: {
+        schema_version: 'gui.maintenance.audit.v1',
+        issues: Array.from({ length: 17 }, (_, i) => ({
+          issue_id: `issue-${i + 1}`,
+          domain: 'index',
+          severity: 'warning',
+          summary: `stale derived artifact ${i + 1}`,
+        })),
+      },
+      isLoading: false,
+      isError: false,
+    });
+
+    renderHealthCenter();
+
+    expect(screen.getByTestId('maintenance-audit-issue-count')).toHaveTextContent('17');
+    // The overall state must not claim 一切正常 while index issues exist.
+    expect(screen.getByTestId('health-status-title').textContent).toContain('需要关注');
+    expect(screen.getByTestId('health-status-title').textContent).not.toContain('一切正常');
+  });
+
+  it('labels the audit card anomalies explicitly as data-audit anomalies', () => {
+    renderHealthCenter();
+
+    expect(screen.getByText('数据审计异常')).toBeInTheDocument();
+  });
+
+  it('files a backup issue under the data audit, not under index problems', () => {
+    mockUseMaintenanceAudit.mockReturnValue({
+      data: {
+        schema_version: 'gui.maintenance.audit.v1',
+        issues: [{
+          issue_id: 'backup.backup_manifest_missing:x',
+          domain: 'backup',
+          severity: 'warning',
+          message: 'Backup readiness manifest is missing.',
+        }],
+      },
+      isLoading: false,
+      isError: false,
+    });
+
+    renderHealthCenter();
+
+    expect(screen.getByTestId('audit-anomaly-count')).toHaveTextContent('1');
+    expect(screen.getByText('尚未初始化备份就绪清单，不影响日常读写')).toBeInTheDocument();
+    expect(screen.queryByTestId('audit-clean')).not.toBeInTheDocument();
+    expect(screen.getByTestId('maintenance-audit-issue-count')).toHaveTextContent('0');
+  });
+
+  it('localizes known CLI diagnostic hints into plain Chinese while preserving unknown text and anomaly paths', async () => {
+    const venvRaw = "Not running inside a virtual environment. Recommended: create venv with 'python -m venv .venv' in skill directory.";
+    const entityRaw = 'Entity graph has pending maintenance — run life-index entity --review';
+    const backupRaw = 'Backup readiness manifest is missing.';
+    const orphanRaw = 'Attachment is not referenced by Markdown fixtures.';
+    const unknownRaw = 'Custom unmapped diagnostic detail #42';
+    const previousLanguage = i18n.language;
+    await i18n.changeLanguage('zh');
+
+    try {
+      mockUseHealthCheck.mockReturnValue(degradedWith({
+        checks: [
+          { name: 'virtual_env', status: 'warning', issue: venvRaw },
+          { name: 'entity_graph', status: 'warning', issue: entityRaw },
+        ],
+        issues: [venvRaw, entityRaw, unknownRaw],
+        actionable_issues: [venvRaw, entityRaw, unknownRaw],
+        chronic_debt: [],
+      }));
+      mockUseMaintenanceAudit.mockReturnValue({
+        data: {
+          schema_version: 'gui.maintenance.audit.v1',
+          issues: [
+            {
+              issue_id: 'backup.backup_manifest_missing:x',
+              domain: 'backup',
+              severity: 'warning',
+              message: backupRaw,
+            },
+            {
+              issue_id: 'attachment.orphan:y',
+              domain: 'attachment',
+              severity: 'warning',
+              message: orphanRaw,
+              path: 'attachments/2026/01/orphan.jpg',
+            },
+          ],
+        },
+        isLoading: false,
+        isError: false,
+      });
+
+      renderHealthCenter();
+
+      const issues = screen.getByTestId('health-issues-actionable');
+      expect(issues).toHaveTextContent('当前使用系统 Python 运行，不影响日常写日记与搜索');
+      expect(issues).toHaveTextContent('人物与实体图谱有待整理项，稍后可按需复核');
+      expect(issues).toHaveTextContent(unknownRaw);
+      expect(issues.textContent).not.toContain(venvRaw);
+      expect(issues.textContent).not.toContain(entityRaw);
+
+      expect(screen.getByText('尚未初始化备份就绪清单，不影响日常读写')).toBeInTheDocument();
+      expect(screen.getByText('磁盘保留了未被日记引用的附件原文件（例如移除附件后保留的原图）')).toBeInTheDocument();
+      expect(screen.getByText('attachments/2026/01/orphan.jpg')).toBeInTheDocument();
+      expect(screen.queryByText(orphanRaw)).not.toBeInTheDocument();
+      expect(screen.getByTestId('health-status-title')).not.toHaveTextContent('一切正常');
+      expect(localizeHealthMessage('unmapped text', i18n.t)).toBe('unmapped text');
+    } finally {
+      await i18n.changeLanguage(previousLanguage);
+    }
+  });
+
+  it('localizes index codes, case-insensitively matches hints, and passes unknown text through', async () => {
+    const previousLanguage = i18n.language;
+    await i18n.changeLanguage('zh');
+    try {
+      expect(localizeHealthMessage('STALE_INDEX_TREE', i18n.t)).toBe('搜索或目录索引尚未更新，可在下方索引诊断中重建索引');
+      expect(localizeHealthMessage("INDEX_STALE: 3 fragment(s) need reindexing", i18n.t)).toBe('搜索或目录索引尚未更新，可在下方索引诊断中重建索引');
+      expect(localizeHealthMessage('Index B index is stale', i18n.t)).toBe('搜索或目录索引尚未更新，可在下方索引诊断中重建索引');
+      expect(localizeHealthMessage('Index B 目录索引过期', i18n.t)).toBe('搜索或目录索引尚未更新，可在下方索引诊断中重建索引');
+      expect(localizeHealthMessage('SEARCH INDEX IS UNREADABLE OR CORRUPT. Run: ...', i18n.t)).toBe('搜索索引无法读取或已损坏，可在下方索引诊断中重建索引恢复');
+      expect(localizeHealthMessage('empty_file', i18n.t)).toBe('存在内容为空的日记文件');
+      expect(localizeHealthMessage('MISSING_FRONTMATTER', i18n.t)).toBe('有日记文件缺少头部元数据（frontmatter）');
+      expect(localizeHealthMessage('orphan_attachment', i18n.t)).toBe('磁盘保留了未被日记引用的附件原文件（例如移除附件后保留的原图）');
+      expect(localizeHealthMessage('NOT RUNNING INSIDE A VIRTUAL ENVIRONMENT', i18n.t)).toBe('当前使用系统 Python 运行，不影响日常写日记与搜索');
+      expect(localizeHealthMessage('Unmapped custom CLI warning', i18n.t)).toBe('Unmapped custom CLI warning');
+    } finally {
+      await i18n.changeLanguage(previousLanguage);
+    }
+  });
+
+  it('localizes index diagnostics issues list and leaves unmapped issues verbatim', () => {
+    mockUseIndexCheck.mockReturnValue({
+      data: {
+        ...indexCheckWarning.data,
+        issues: ['index_stale: manifest behind', 'manifest missing'],
+      },
+    });
+    renderHealthCenter();
+
+    const card = screen.getByTestId('index-diagnostics-card');
+    expect(card).toHaveTextContent('搜索或目录索引尚未更新，可在下方索引诊断中重建索引');
+    expect(card).toHaveTextContent('manifest missing');
+    expect(card.textContent).not.toContain('index_stale:');
+  });
+
+  it('falls back to evidence item path when anomaly top-level path is missing and localizes anomaly codes', () => {
+    mockUseDataAudit.mockReturnValue({
+      data: {
+        success: true,
+        schema_version: 'm16.health.v0',
+        data: {
+          file_count: 10,
+          anomalies: [
+            { type: 'empty_file', evidence: [{ detail: '0 bytes' }, { path: 'Journals/2026/03/empty.md' }] },
+            { type: 'missing_frontmatter', path: 'Journals/2026/03/direct.md', evidence: [{ path: 'ignored.md' }] },
+            { type: 'orphan_attachment' },
+          ],
+        },
+      },
+      isLoading: false,
+      isError: false,
+    });
+    renderHealthCenter();
+
+    expect(screen.getByText('存在内容为空的日记文件')).toBeInTheDocument();
+    expect(screen.getByText('Journals/2026/03/empty.md')).toBeInTheDocument();
+    expect(screen.getByText('有日记文件缺少头部元数据（frontmatter）')).toBeInTheDocument();
+    expect(screen.getByText('Journals/2026/03/direct.md')).toBeInTheDocument();
+    expect(screen.queryByText('ignored.md')).not.toBeInTheDocument();
+    expect(screen.getByText('磁盘保留了未被日记引用的附件原文件（例如移除附件后保留的原图）')).toBeInTheDocument();
+    expect(screen.queryByText('empty_file')).not.toBeInTheDocument();
+    expect(screen.queryByText('missing_frontmatter')).not.toBeInTheDocument();
+  });
+
+  it('starts a single rebuild on a double click', () => {
+    mockIndexRebuildMutate.mockClear();
+    renderHealthCenter();
+    const button = screen.getByTestId('index-rebuild-button');
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(mockIndexRebuildMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('lightens nested read-only diagnostics to L1 hairlines while keeping status, details, and rebuild intact', () => {
+    mockUseHealthCheck.mockReturnValue(entityProfilesStaleHealth);
+    mockUseDataAudit.mockReturnValue(anomalyAudit);
+    mockUseIndexCheck.mockReturnValue(indexCheckWarning);
+    mockUseIndexVerify.mockReturnValue(indexVerifyWarning);
+    mockUseIndexCacheDryRun.mockReturnValue(cacheDryRunWarning);
+    mockUseIndexRebuild.mockReturnValue({
+      mutate: mockIndexRebuildMutate,
+      isPending: false,
+      isError: false,
+      error: null,
+      data: {
+        success: true,
+        rebuild: true,
+        fts: { success: true, total: 42, error: null },
+        index_b: { success: true, fresh: true },
+        warnings: [],
+        duration_seconds: 0.48,
+      },
+    });
+
+    renderHealthCenter();
+
+    const staleHint = screen.getByTestId('entity-profiles-stale-hint');
+    expect(staleHint).toHaveClass('border-t', 'border-white/[0.06]');
+    expect(staleHint.className).not.toMatch(/rounded|bg-/);
+    expect(staleHint.textContent).toContain('life-index abstract --entities');
+
+    const anomalyRow = screen.getByText('存在内容为空的日记文件').closest('li');
+    expect(anomalyRow).toHaveClass('border-l-2');
+    expect(anomalyRow?.className).not.toMatch(/rounded|bg-/);
+
+    const issueRow = screen.getByText('manifest missing').closest('li');
+    expect(issueRow).toHaveClass('border-l-2');
+    expect(issueRow?.className).not.toMatch(/rounded|bg-/);
+
+    expect(screen.getByTestId('health-technical-details')).toBeInTheDocument();
+    expect(screen.getByTestId('index-rebuild-button')).toBeEnabled();
+    const outcome = screen.getByTestId('index-rebuild-outcome');
+    expect(outcome).toHaveClass('border-l-2');
+    expect(outcome.className).not.toMatch(/rounded|bg-/);
+    expect(screen.getByTestId('index-health-state')).toHaveTextContent('需要关注');
+  });
 });

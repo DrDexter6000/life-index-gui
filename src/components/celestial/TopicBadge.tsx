@@ -1,10 +1,9 @@
 import { memo } from 'react';
 import { getTopicColor, getTopicName } from '@/lib/formatters';
-import type { KeyboardEvent } from 'react';
+import { useTranslation } from '@/hooks/useTranslation';
 
 interface TopicBadgeProps {
   topic: string;
-  onClick?: () => void;
 }
 
 /**
@@ -12,7 +11,8 @@ interface TopicBadgeProps {
  * Small badge for topic categorization
  * Color-coded based on topic type
  */
-export const TopicBadge = memo(function TopicBadge({ topic, onClick }: TopicBadgeProps) {
+export const TopicBadge = memo(function TopicBadge({ topic }: TopicBadgeProps) {
+  const { lang } = useTranslation();
   const colorType = getTopicColor(topic);
 
   const colorMap: Record<string, { bg: string; text: string; border: string }> = {
@@ -35,19 +35,9 @@ export const TopicBadge = memo(function TopicBadge({ topic, onClick }: TopicBadg
 
   const colors = colorMap[colorType] || colorMap.cyan;
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      onClick?.();
-    }
-  };
-
   return (
-    <button
-      type="button"
-      className={`inline-flex items-center px-2 py-[0.125rem] rounded-full text-[0.6875rem] font-medium transition-all duration-300 ${
-        onClick ? 'cursor-pointer hover:opacity-80' : ''
-      }`}
+    <span
+      className="inline-flex items-center px-2 py-[0.125rem] rounded-full text-[0.6875rem] font-medium"
       style={{
         fontFamily: 'var(--font-control)',
         background: colors.bg,
@@ -56,10 +46,8 @@ export const TopicBadge = memo(function TopicBadge({ topic, onClick }: TopicBadg
         letterSpacing: '0.08em',
         textTransform: 'uppercase',
       }}
-      onClick={onClick}
-      onKeyDown={handleKeyDown}
     >
-      {getTopicName(topic)}
-    </button>
+      {getTopicName(topic, lang)}
+    </span>
   );
 });

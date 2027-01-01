@@ -1,4 +1,9 @@
-"""Real CLI journal mutation contract tests against sandbox data."""
+"""Real CLI journal mutation contract tests against sandbox data.
+
+Structured journal writes now run exclusively through the v1 capture router
+(``/api/v1/journals``); the legacy ``POST/PUT /api/journals`` endpoints are
+retired and must stay unreachable.
+"""
 
 import shutil
 
@@ -11,16 +16,74 @@ from backend.main import app
 client = TestClient(app)
 
 
+def _journal_id_from_response(data: dict) -> str:
+    """Extract the archive journal ID (``YYYY/MM/life-index_...``) from a v1 response.
+
+    The v1 CLI ``id`` field is an opaque CLI record id; the archive path id
+    lives in ``journal_path`` (``Journals/YYYY/MM/life-index_...md``).
+    """
+    for key in ("journal_path", "rel_path"):
+        raw = data.get(key)
+        if isinstance(raw, str) and raw:
+            normalized = raw.replace("\\", "/").removeprefix("./")
+            if normalized.startswith("Journals/"):
+                normalized = normalized.removeprefix("Journals/")
+            return normalized.removesuffix(".md")
+    journal_id = data.get("id")
+    if isinstance(journal_id, str) and journal_id:
+        return journal_id.removeprefix("Journals/").removesuffix(".md")
+    raise AssertionError(f"no journal id in response: {data}")
+
+
+def _journal_file(tmp_path, data: dict, journal_id: str):
+    """Locate the created journal file in the sandbox data directory."""
+    direct = tmp_path / "Journals" / f"{journal_id}.md"
+    if direct.exists():
+        return direct
+    for key in ("journal_path", "rel_path"):
+        raw = data.get(key)
+        if isinstance(raw, str) and raw:
+            candidate = tmp_path / raw.replace("\\", "/").lstrip("/")
+            if candidate.exists():
+                return candidate
+            prefixed = tmp_path / "Journals" / raw.replace("\\", "/").removeprefix("Journals/")
+            if prefixed.exists():
+                return prefixed
+    return direct
+
+
+def test_retired_journal_write_endpoints_return_405_without_writing(tmp_path, monkeypatch):
+    """Legacy POST/PUT /api/journals are gone: 405 and zero filesystem writes."""
+    monkeypatch.setenv("LIFE_INDEX_DATA_DIR", str(tmp_path))
+
+    create_response = client.post(
+        "/api/journals",
+        data={
+            "title": "Retired Entry",
+            "content": "must never be written",
+            "date": "2026-05-28",
+        },
+    )
+    edit_response = client.put(
+        "/api/journals/2026/04/x",
+        json={"contentAppend": "must never be appended"},
+    )
+
+    assert create_response.status_code == 405
+    assert edit_response.status_code == 405
+    assert not (tmp_path / "Journals").exists()
+
+
 @pytest.mark.skipif(
     shutil.which(config.CLI_COMMAND) is None,
     reason="life-index CLI is not installed on PATH",
 )
 def test_real_cli_create_and_edit_journal_against_sandbox(tmp_path, monkeypatch):
-    """API create/edit flows call the real CLI while confined to temp data."""
+    """API v1 create/edit flows call the real CLI while confined to temp data."""
     monkeypatch.setenv("LIFE_INDEX_DATA_DIR", str(tmp_path))
 
     create_response = client.post(
-        "/api/journals",
+        "/api/v1/journals",
         data={
             "title": "GUI Contract Test",
             "content": "sandbox content",
@@ -33,21 +96,22 @@ def test_real_cli_create_and_edit_journal_against_sandbox(tmp_path, monkeypatch)
         },
     )
 
-    assert create_response.status_code == 200
+    assert create_response.status_code == 200, create_response.text
     create_payload = create_response.json()
-    assert create_payload["ok"] is True
-    journal_id = create_payload["data"]["id"]
-    journal_path = tmp_path / "Journals" / f"{journal_id}.md"
+    assert create_payload["ok"] is True, create_payload
+    data = create_payload["data"]
+    journal_id = _journal_id_from_response(data)
+    journal_path = _journal_file(tmp_path, data, journal_id)
     assert journal_path.exists()
 
     edit_response = client.put(
-        f"/api/journals/{journal_id}",
+        f"/api/v1/journals/{journal_id}",
         json={"contentAppend": "appended line"},
     )
 
-    assert edit_response.status_code == 200
+    assert edit_response.status_code == 200, edit_response.text
     edit_payload = edit_response.json()
-    assert edit_payload["ok"] is True
+    assert edit_payload["ok"] is True, edit_payload
     assert "appended line" in journal_path.read_text(encoding="utf-8")
 
 
@@ -56,11 +120,11 @@ def test_real_cli_create_and_edit_journal_against_sandbox(tmp_path, monkeypatch)
     reason="life-index CLI is not installed on PATH",
 )
 def test_real_cli_write_returns_journal_id_in_sandbox(tmp_path, monkeypatch):
-    """S2 gate: real CLI write --data returns a usable journal ID in sandbox."""
+    """S2 gate: real CLI write returns a usable journal ID in sandbox."""
     monkeypatch.setenv("LIFE_INDEX_DATA_DIR", str(tmp_path))
 
     response = client.post(
-        "/api/journals",
+        "/api/v1/journals",
         data={
             "title": "S2 Sandbox Entry",
             "content": "Verifying write returns journal ID.",
@@ -68,48 +132,19 @@ def test_real_cli_write_returns_journal_id_in_sandbox(tmp_path, monkeypatch):
         },
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     payload = response.json()
-    assert payload["ok"] is True
+    assert payload["ok"] is True, payload
     data = payload["data"]
+    journal_id = _journal_id_from_response(data)
 
     # Journal ID must be present and non-empty
-    assert "id" in data
-    assert data["id"]
-    assert "2026/05/" in data["id"]
+    assert journal_id
+    assert "2026/05/" in journal_id
 
     # The file must actually exist on disk
-    journal_path = tmp_path / "Journals" / f"{data['id']}.md"
+    journal_path = _journal_file(tmp_path, data, journal_id)
     assert journal_path.exists()
-
-
-@pytest.mark.skipif(
-    shutil.which(config.CLI_COMMAND) is None,
-    reason="life-index CLI is not installed on PATH",
-)
-def test_real_cli_failed_write_does_not_create_file(tmp_path, monkeypatch):
-    """S2 gate: real CLI write with missing date returns structured error."""
-    monkeypatch.setenv("LIFE_INDEX_DATA_DIR", str(tmp_path))
-
-    response = client.post(
-        "/api/journals",
-        data={
-            "title": "No Date Entry",
-            "content": "This should fail validation.",
-            "date": "",
-        },
-    )
-
-    # The API still returns 200 with error envelope
-    assert response.status_code == 200
-    payload = response.json()
-    # Either ok=False with error, or ok=True if CLI accepted empty date
-    # The important thing is the response is structured
-    assert "ok" in payload
-    if not payload["ok"]:
-        assert "error" in payload
-        assert "code" in payload["error"]
-        assert "message" in payload["error"]
 
 
 # --- S3 Exit Gate: Reopen and re-edit in sandbox ---
@@ -123,9 +158,9 @@ def test_real_cli_reopen_and_re_edit_in_sandbox(tmp_path, monkeypatch):
     """S3 gate: a saved entry can be reopened (read back) and edited through CLI-mediated paths."""
     monkeypatch.setenv("LIFE_INDEX_DATA_DIR", str(tmp_path))
 
-    # Step 1: Create
+    # Step 1: Create through the v1 capture write surface
     create_response = client.post(
-        "/api/journals",
+        "/api/v1/journals",
         data={
             "title": "S3 Reopen Test",
             "content": "Original content for reopen test.",
@@ -134,10 +169,10 @@ def test_real_cli_reopen_and_re_edit_in_sandbox(tmp_path, monkeypatch):
             "mood": "calm",
         },
     )
-    assert create_response.status_code == 200
+    assert create_response.status_code == 200, create_response.text
     create_payload = create_response.json()
     assert create_payload["ok"] is True, f"Create failed: {create_payload}"
-    journal_id = create_payload["data"]["id"]
+    journal_id = _journal_id_from_response(create_payload["data"])
     assert journal_id
 
     # Step 2: Reopen (read back via detail endpoint)
@@ -149,14 +184,14 @@ def test_real_cli_reopen_and_re_edit_in_sandbox(tmp_path, monkeypatch):
     assert "Original content" in detail_payload["data"]["content"]
     assert detail_payload["data"]["title"] == "S3 Reopen Test"
 
-    # Step 3: Edit
+    # Step 3: Edit through the v1 capture edit surface
     edit_response = client.put(
-        f"/api/journals/{journal_id}",
+        f"/api/v1/journals/{journal_id}",
         json={
             "contentAppend": "\nAppended after reopen.",
         },
     )
-    assert edit_response.status_code == 200
+    assert edit_response.status_code == 200, edit_response.text
     edit_payload = edit_response.json()
     assert edit_payload["ok"] is True, f"Edit after reopen failed: {edit_payload}"
 

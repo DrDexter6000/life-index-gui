@@ -6,14 +6,23 @@ import logging
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import time
 
 from backend import config
+from backend.core import cli_runner as core_cli_runner
+from backend.core.cli_runner import build_cli_subprocess_env, unwrap_windows_cmd_shim
+from backend.core.contracts import MIN_CLI_REPO_VERSION
+from backend.core.errors import CLIError as RunnerCLIError
 
 logger = logging.getLogger(__name__)
 
-MIN_SUPPORTED_CLI_VERSION = "1.4.5"
+#: The one CLI floor for the whole backend, owned by ``backend.core.contracts``.
+#: The legacy ``/api/version`` / ``/api/health`` handshake re-exports it so it can
+#: never drift below the v1 handshake floor again (a second literal here once let
+#: CLI 2.0.0 pass as compatible after 2.1.0-only features landed).
+MIN_SUPPORTED_CLI_VERSION = MIN_CLI_REPO_VERSION
 
 # Preview byte-streams are capped at 4 concurrent reads so a burst of image
 # previews cannot exhaust subprocess/file-handle capacity. Module-level so the
@@ -25,10 +34,19 @@ _PREVIEW_CONCURRENCY = asyncio.Semaphore(_PREVIEW_CONCURRENCY_LIMIT)
 # Negative probes are never cached so a CLI upgrade is detected promptly.
 _COMPAT_CACHE_TTL_SECONDS = 300.0
 
+# Shared by every adapter, because each request builds its own: when a CLI command
+# last proved compatible, and the version probe currently running for it.
+_compat_ok_at: dict[str, float] = {}
+_compat_probes: dict[str, asyncio.Task[dict]] = {}
+
 # Flags whose values are user-data locators / temp paths and must never appear
 # in logs. Values are redacted; the flag names themselves are not sensitive.
 _REDACT_LOCATOR_FLAGS = frozenset(
     {"--input", "--source-root", "--plan", "--edit", "--output", "--metadata-output"}
+)
+
+_WINDOWS_NO_WINDOW_KWARGS: dict[str, int] = (
+    {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}
 )
 
 
@@ -76,10 +94,6 @@ class CLIAdapter:
         self._command = command
         self._timeout = timeout
         self._health_timeout = health_timeout
-        self._write_lock = asyncio.Lock()
-        # Timestamp of the last positive compatibility probe; 0 forces a probe
-        # on first use. Negative probes are never cached here.
-        self._compat_cached_at: float = 0.0
 
     async def run(
         self,
@@ -97,14 +111,13 @@ class CLIAdapter:
         production share one code path.
         """
         cmd = [*shlex.split(self._command), *args]
+        if cmd:
+            cmd[0] = unwrap_windows_cmd_shim(cmd[0])
         effective_timeout = timeout or self._timeout
 
         logger.info("CLI: %s", _redact_for_log(cmd))
 
-        env = os.environ.copy()
-        data_dir = os.environ.get("LIFE_INDEX_DATA_DIR")
-        if data_dir:
-            env["LIFE_INDEX_DATA_DIR"] = data_dir
+        env = build_cli_subprocess_env()
 
         try:
             completed = await asyncio.to_thread(
@@ -113,6 +126,20 @@ class CLIAdapter:
                 capture_output=True,
                 env=env,
                 timeout=effective_timeout,
+                **_WINDOWS_NO_WINDOW_KWARGS,
+            )
+        except FileNotFoundError:
+            resolved = shutil.which(cmd[0]) if cmd else None
+            if not resolved or resolved == cmd[0]:
+                raise
+            resolved = unwrap_windows_cmd_shim(resolved)
+            completed = await asyncio.to_thread(
+                subprocess.run,
+                [resolved, *cmd[1:]],
+                capture_output=True,
+                env=env,
+                timeout=effective_timeout,
+                **_WINDOWS_NO_WINDOW_KWARGS,
             )
         except subprocess.TimeoutExpired:
             raise CLIError(-1, f"Command timed out after {effective_timeout}s")
@@ -135,14 +162,13 @@ class CLIAdapter:
             await self._ensure_cli_compatible()
 
         cmd = [*shlex.split(self._command), *args]
+        if cmd:
+            cmd[0] = unwrap_windows_cmd_shim(cmd[0])
         effective_timeout = timeout or self._timeout
 
         logger.info("CLI: %s", _redact_for_log(cmd))
 
-        env = os.environ.copy()
-        data_dir = os.environ.get("LIFE_INDEX_DATA_DIR")
-        if data_dir:
-            env["LIFE_INDEX_DATA_DIR"] = data_dir
+        env = build_cli_subprocess_env()
 
         try:
             completed = await asyncio.to_thread(
@@ -151,6 +177,20 @@ class CLIAdapter:
                 capture_output=True,
                 env=env,
                 timeout=effective_timeout,
+                **_WINDOWS_NO_WINDOW_KWARGS,
+            )
+        except FileNotFoundError:
+            resolved = shutil.which(cmd[0]) if cmd else None
+            if not resolved or resolved == cmd[0]:
+                raise
+            resolved = unwrap_windows_cmd_shim(resolved)
+            completed = await asyncio.to_thread(
+                subprocess.run,
+                [resolved, *cmd[1:]],
+                capture_output=True,
+                env=env,
+                timeout=effective_timeout,
+                **_WINDOWS_NO_WINDOW_KWARGS,
             )
         except subprocess.TimeoutExpired:
             raise CLIError(-1, f"Command timed out after {effective_timeout}s")
@@ -179,14 +219,13 @@ class CLIAdapter:
             await self._ensure_cli_compatible()
 
         cmd = [*shlex.split(self._command), *args]
+        if cmd:
+            cmd[0] = unwrap_windows_cmd_shim(cmd[0])
         effective_timeout = timeout or self._timeout
 
         logger.info("CLI: %s", _redact_for_log(cmd))
 
-        env = os.environ.copy()
-        data_dir = os.environ.get("LIFE_INDEX_DATA_DIR")
-        if data_dir:
-            env["LIFE_INDEX_DATA_DIR"] = data_dir
+        env = build_cli_subprocess_env()
 
         async with _PREVIEW_CONCURRENCY:
             try:
@@ -196,6 +235,20 @@ class CLIAdapter:
                     capture_output=True,
                     env=env,
                     timeout=effective_timeout,
+                    **_WINDOWS_NO_WINDOW_KWARGS,
+                )
+            except FileNotFoundError:
+                resolved = shutil.which(cmd[0]) if cmd else None
+                if not resolved or resolved == cmd[0]:
+                    raise
+                resolved = unwrap_windows_cmd_shim(resolved)
+                completed = await asyncio.to_thread(
+                    subprocess.run,
+                    [resolved, *cmd[1:]],
+                    capture_output=True,
+                    env=env,
+                    timeout=effective_timeout,
+                    **_WINDOWS_NO_WINDOW_KWARGS,
                 )
             except subprocess.TimeoutExpired:
                 raise CLIError(-1, f"Command timed out after {effective_timeout}s")
@@ -212,16 +265,14 @@ class CLIAdapter:
         """Fail closed before any feature CLI command below the GUI floor.
 
         A positive probe is trusted for ``_COMPAT_CACHE_TTL_SECONDS`` so the
-        shared adapter does not re-probe the CLI version on every request; a
-        negative probe is never cached, so a CLI upgrade is detected promptly.
+        CLI version is not re-probed on every request; a negative probe is
+        never cached, so a CLI upgrade is detected promptly.
         """
-        now = time.time()
-        if now - self._compat_cached_at < _COMPAT_CACHE_TTL_SECONDS:
+        if time.time() - _compat_ok_at.get(self._command, 0.0) < _COMPAT_CACHE_TTL_SECONDS:
             return
 
-        version_probe = await self._probe_cli_version()
+        version_probe = await self._shared_version_probe()
         if version_probe.get("compatible") is True:
-            self._compat_cached_at = now
             return
 
         error = version_probe.get("error")
@@ -261,7 +312,7 @@ class CLIAdapter:
         by the shorter general-purpose ``CLI_TIMEOUT``.
         """
         try:
-            version_probe = await self._probe_cli_version()
+            version_probe = await self._shared_version_probe()
         except CLIError as exc:
             return {
                 "status": "degraded",
@@ -321,6 +372,17 @@ class CLIAdapter:
             "status": "ok" if healthy else "degraded",
             "health": health_data,
         }
+
+    async def _shared_version_probe(self) -> dict:
+        """Probe the version once for all requests that need it at the same time."""
+        probe = _compat_probes.get(self._command)
+        if probe is None or probe.done() or probe.get_loop() is not asyncio.get_running_loop():
+            probe = asyncio.create_task(self._probe_cli_version())
+            _compat_probes[self._command] = probe
+        version_probe = await asyncio.shield(probe)
+        if version_probe.get("compatible") is True:
+            _compat_ok_at[self._command] = time.time()
+        return version_probe
 
     async def _probe_cli_version(self) -> dict:
         """Probe and normalize only the CLI version for feature gating."""
@@ -411,14 +473,15 @@ class CLIAdapter:
         Optional *domain* filters audit to specific domains (CSV string).
         CLI may exit non-zero on issues — treat as diagnostic payload.
         """
+        fallback = _maintenance_unavailable("maintenance-audit-unavailable")
         args = ["maintenance", "audit"]
         if domain:
             args.extend(["--domain", domain])
         args.append("--json")
         try:
-            return await self.run_json(args)
+            return _cli_envelope_or_fallback(await self.run_json(args), fallback)
         except CLIError as exc:
-            return _safe_json_stdout(exc, {"success": False, "error": "maintenance-audit-unavailable"})
+            return _safe_json_stdout(exc, fallback)
 
     async def maintenance_plan(self, issue_id: str) -> dict:
         """Run ``maintenance plan --issue-id <id> --json`` and return plan payload.
@@ -426,11 +489,12 @@ class CLIAdapter:
         Read-only repair plan for a specific maintenance issue.
         CLI may exit non-zero — treat as diagnostic payload.
         """
+        fallback = _maintenance_unavailable("maintenance-plan-unavailable")
         args = ["maintenance", "plan", "--issue-id", issue_id, "--json"]
         try:
-            return await self.run_json(args)
+            return _cli_envelope_or_fallback(await self.run_json(args), fallback)
         except CLIError as exc:
-            return _safe_json_stdout(exc, {"success": False, "error": "maintenance-plan-unavailable"})
+            return _safe_json_stdout(exc, fallback)
 
     async def maintenance_repair_dry_run(self, issue_id: str) -> dict:
         """Run ``maintenance repair --issue-id <id> --dry-run --json``.
@@ -438,49 +502,71 @@ class CLIAdapter:
         Read-only dry-run preview of repair actions.
         CLI may exit non-zero — treat as diagnostic payload.
         """
+        fallback = _maintenance_unavailable("maintenance-repair-dry-run-unavailable")
         args = ["maintenance", "repair", "--issue-id", issue_id, "--dry-run", "--json"]
         try:
-            return await self.run_json(args)
+            return _cli_envelope_or_fallback(await self.run_json(args), fallback)
         except CLIError as exc:
-            return _safe_json_stdout(exc, {"success": False, "error": "maintenance-repair-dry-run-unavailable"})
+            return _safe_json_stdout(exc, fallback)
 
     async def maintenance_repair_apply(self, issue_id: str) -> dict:
         """Run ``maintenance repair --issue-id <id> --apply --json``.
 
-        Destructive write operation — uses serialized execution.
-        If the CLI exits non-zero but returns a JSON error envelope on stdout,
-        return that parsed envelope instead of discarding it.
+        Destructive write operation: executes through :class:`CLIRunner`'s
+        write channel, which serializes every GUI write behind the one
+        process-wide module lock and runs the subprocess with
+        ``timeout=None`` so a long commit is never killed mid-write. The
+        CLI compatibility gate still runs before the write.
+
+        If the CLI exits non-zero but returns a JSON object on stdout, return
+        that parsed envelope instead of discarding it. A spawn failure, an
+        empty stdout, invalid JSON or a non-object JSON value yields an
+        explicit failure envelope — never an empty dict, which the router
+        could otherwise mistake for a CLI result.
         """
+        fallback = _maintenance_unavailable("maintenance-repair-apply-unavailable")
         args = ["maintenance", "repair", "--issue-id", issue_id, "--apply", "--json"]
         try:
-            stdout = await self.run_serialized(args)
-            text = stdout.strip()
-            if not text:
-                return {}
-            return json.loads(text)
-        except CLIError as exc:
-            return _safe_json_stdout(exc, {"success": False, "error": "maintenance-repair-apply-unavailable"})
-
-    async def run_serialized(
-        self, args: list[str], timeout: float | None = None
-    ) -> str:
-        """Run a write command under the serialization lock (MD5).
-
-        Prevents concurrent CLI writes from conflicting on CLI-maintained metadata.
-        """
-        if not _is_handshake_call(args):
             await self._ensure_cli_compatible()
-        async with self._write_lock:
-            return await self.run(args, timeout=timeout)
+        except CLIError:
+            return fallback
+        runner = core_cli_runner.CLIRunner(command=self._command)
+        try:
+            payload = await runner.run_write_json(args)
+        except RunnerCLIError as exc:
+            return _safe_json_stdout(exc, fallback)
+        except OSError:
+            return fallback
+        return _cli_envelope_or_fallback(payload, fallback)
 
 
-def _safe_json_stdout(exc: CLIError, fallback: dict) -> dict:
-    """Parse JSON from CLIError stdout; return *fallback* on failure."""
+def _maintenance_unavailable(code: str) -> dict:
+    """The explicit failure envelope for a maintenance command that produced none."""
+    return {"success": False, "error": code}
+
+
+def _cli_envelope_or_fallback(payload: object, fallback: dict) -> dict:
+    """Return *payload* only when it is a non-empty JSON object, else *fallback*.
+
+    Fail-closed: an empty object, a non-object JSON value (list, null, number,
+    string) or ``None`` (nothing parsed) can never be mistaken for a CLI
+    envelope — they all degrade to the explicit failure envelope instead.
+    """
+    return payload if isinstance(payload, dict) and payload else fallback
+
+
+def _safe_json_stdout(exc: CLIError | RunnerCLIError, fallback: dict) -> dict:
+    """Parse JSON from CLIError stdout; return *fallback* unless it is a JSON object.
+
+    A timeout (empty stdout), a crash or a stderr-only exit carries no payload
+    on stdout, so the structured ``fallback`` is returned — never ``{}``.
+    """
+    stdout = exc.stdout or ""
     try:
-        payload = json.loads(exc.stdout) if exc.stdout else {}
-        return payload if isinstance(payload, dict) else fallback
-    except Exception:
-        return fallback
+        payload = json.loads(stdout) if stdout.strip() else None
+    except ValueError:
+        payload = None
+    return _cli_envelope_or_fallback(payload, fallback)
 
 
 def _normalize_version_payload(payload: object) -> dict:

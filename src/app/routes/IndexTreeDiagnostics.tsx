@@ -10,6 +10,7 @@ import {
   useIndexTreeShadow,
 } from '@/hooks/useIndexTree';
 import type { IndexTreeFacet } from '@/lib/api-client';
+import { getTopicName } from '@/lib/formatters';
 
 const FACET_OPTIONS: Array<{ value: IndexTreeFacet; labelKey: string }> = [
   { value: 'topic', labelKey: 'indexTreeFacetTopic' },
@@ -27,8 +28,8 @@ function basename(path: string) {
  * Discover presents deterministic facet menus. Navigate runs only after a user
  * picks values. Shadow stays diagnostic-only and never feeds search ranking.
  */
-export default function IndexTreeDiagnostics() {
-  const { t } = useTranslation();
+export default function IndexTreeDiagnostics({ embedded = false }: { embedded?: boolean } = {}) {
+  const { t, lang } = useTranslation();
   const [facet, setFacet] = useState<IndexTreeFacet>('topic');
   const [selectedValue, setSelectedValue] = useState('');
   const [shadowDraft, setShadowDraft] = useState('');
@@ -62,18 +63,20 @@ export default function IndexTreeDiagnostics() {
   const entryPointers = navigateData?.entry_pointers ?? [];
 
   return (
-    <div className="max-w-[900px] mx-auto px-6" data-testid="index-tree-diagnostics-page">
-      <section className="text-center mb-10" aria-label={t('indexTreeDiagnostics')}>
-        <h1
-          className="text-[var(--text-display)] font-normal tracking-[0.08em] text-[var(--color-primary)] mb-2"
-          style={{ fontFamily: 'var(--font-divine)' }}
-        >
-          {t('indexTreeDiagnostics')}
-        </h1>
-        <p className="text-[0.9375rem] text-[var(--color-secondary)]">
-          {t('indexTreeDiagnosticsSubtitle')}
-        </p>
-      </section>
+    <div className="w-full" data-testid="index-tree-diagnostics-page">
+      {!embedded && (
+        <section className="mb-6 text-center" aria-label={t('indexTreeDiagnostics')}>
+          <h2
+            className="mb-1.5 text-lg font-normal tracking-[0.06em] text-[var(--color-primary)]"
+            style={{ fontFamily: 'var(--font-divine)' }}
+          >
+            {t('indexTreeDiagnostics')}
+          </h2>
+          <p className="text-sm text-[var(--color-secondary)]">
+            {t('indexTreeDiagnosticsSubtitle')}
+          </p>
+        </section>
+      )}
 
       <GlassCard className="p-6 mb-6">
         <div className="flex flex-wrap items-center gap-3 mb-3">
@@ -106,7 +109,7 @@ export default function IndexTreeDiagnostics() {
         )}
 
         {!discoverQuery.isLoading && !discoverQuery.isError && (
-          <div className="space-y-3">
+          <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
             {facetMenu?.values.map((value) => (
               <button
                 key={value.value}
@@ -114,15 +117,17 @@ export default function IndexTreeDiagnostics() {
                 data-testid="index-tree-discover-value"
                 onClick={() => setSelectedValue(value.value)}
                 aria-pressed={selectedValue === value.value}
-                className="w-full text-left rounded-lg border border-white/[0.08] p-4 bg-[var(--color-ether-surface-ghost)] text-[var(--color-secondary)] transition-colors hover:border-[var(--color-gold)] aria-pressed:border-[var(--color-gold)]"
+                className="w-full cursor-pointer py-3.5 text-left text-[var(--color-secondary)] transition-colors hover:text-[var(--color-gold)] aria-pressed:text-[var(--color-gold)]"
               >
-                <span className="flex items-center justify-between gap-3 mb-2">
-                  <span className="text-sm font-medium text-[var(--color-primary)]">{value.value}</span>
-                  <span className="text-xs text-[var(--color-secondary)]">{value.count}</span>
+                <span className="mb-1.5 flex items-center justify-between gap-3">
+                  <span className="text-sm font-medium text-[var(--color-primary)]">
+                    {facet === 'topic' ? getTopicName(value.value, lang) : value.value}
+                  </span>
+                  <span className="text-xs text-[var(--color-cyan)]" style={{ fontFamily: 'var(--font-order)' }}>{value.count}</span>
                 </span>
                 <span className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
                   {value.sample_entry_pointers.map((pointer) => (
-                    <span key={pointer}>{pointer}</span>
+                    <span key={pointer} className="truncate">{pointer}</span>
                   ))}
                 </span>
               </button>
@@ -133,11 +138,11 @@ export default function IndexTreeDiagnostics() {
         {isStale && ensureFallback && (
           <div
             data-testid="index-tree-fallback"
-            className="mt-4 rounded-lg border border-[var(--color-gold)]/30 p-4 bg-[var(--color-ether-surface-ghost)] text-sm text-[var(--color-secondary)]"
+            className="mt-4 border-l-2 border-[var(--color-gold)]/55 pl-4 text-sm text-[var(--color-secondary)]"
           >
-            <div className="font-medium text-[var(--color-primary)] mb-2">{t('indexTreeFallback')}</div>
+            <div className="font-medium text-[var(--color-primary)] mb-1.5">{t('indexTreeFallback')}</div>
             <div>{ensureFallback.reason ?? 'fallback'}</div>
-            <div className="mt-2 flex flex-col gap-1">
+            <div className="mt-2 flex flex-col gap-1 text-xs text-[var(--color-muted)]">
               {ensureFallback.journal_fallback_pointers.map((pointer) => (
                 <span key={pointer}>{pointer}</span>
               ))}
@@ -157,21 +162,21 @@ export default function IndexTreeDiagnostics() {
         {selectedValue && navigateData && (
           <div
             data-testid="index-tree-navigate-result"
-            className="rounded-lg border border-white/[0.08] p-4 bg-[var(--color-ether-surface-ghost)]"
+            className="border-t border-white/[0.06] pt-4"
           >
             {entries.length > 0 && (
-              <div className="space-y-3">
+              <div className="divide-y divide-white/[0.06]">
                 {entries.map((entry, index) => {
                   const pointer = entry.relative_path ?? entryPointers[index];
                   if (!pointer) return null;
                   return (
-                    <div key={pointer} className="text-sm text-[var(--color-secondary)]">
+                    <div key={pointer} className="py-2.5 text-sm text-[var(--color-secondary)] first:pt-0">
                       {entry.title && (
-                        <div className="font-medium text-[var(--color-primary)] mb-1">{entry.title}</div>
+                        <div className="font-medium text-[var(--color-primary)] mb-0.5">{entry.title}</div>
                       )}
                       <Link
                         to={`/journal/${pointer}`}
-                        className="text-[var(--color-cyan)] hover:text-[var(--color-gold)] transition-colors"
+                        className="text-xs text-[var(--color-cyan)] hover:text-[var(--color-gold)] transition-colors"
                       >
                         {basename(pointer)}
                       </Link>
@@ -182,7 +187,7 @@ export default function IndexTreeDiagnostics() {
             )}
 
             {entries.length === 0 && (
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-1.5">
                 {entryPointers.map((pointer) => (
                   <Link
                     key={pointer}
@@ -207,11 +212,11 @@ export default function IndexTreeDiagnostics() {
             onChange={(event) => setShadowDraft(event.target.value)}
             aria-label={t('indexTreeShadowPlaceholder')}
             placeholder={t('indexTreeShadowPlaceholder')}
-            className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[var(--color-ether-surface-ghost)] border border-white/[0.08] text-sm text-[var(--color-primary)]"
+            className="li-ether-input flex-1 min-w-0 px-3 py-2 rounded-xl text-sm text-[var(--color-primary)]"
           />
           <button
             type="submit"
-            className="px-4 py-2 rounded-lg text-sm bg-[var(--color-ether-surface-ghost)] text-[var(--color-secondary)] border border-white/[0.08]"
+            className="cursor-pointer px-4 py-2 rounded-xl text-sm bg-[var(--color-ether-surface-ghost)] text-[var(--color-secondary)] border border-white/[0.08] transition-colors hover:border-[var(--color-gold)]/40 hover:text-[var(--color-primary)]"
           >
             {t('indexTreeShadowRun')}
           </button>
@@ -220,13 +225,13 @@ export default function IndexTreeDiagnostics() {
         {shadowData && (
           <div
             data-testid="index-tree-shadow-diagnostic"
-            className="rounded-lg border border-white/[0.08] p-4 bg-[var(--color-ether-surface-ghost)] text-sm text-[var(--color-secondary)]"
+            className="space-y-1 border-t border-white/[0.06] pt-4 text-sm text-[var(--color-secondary)]"
           >
             <div>{shadowData.query}</div>
-            <div>{t('indexTreeShadowRecallPreserved')}: {String(shadowData.recall_preserved)}</div>
+            <div>{t('indexTreeShadowRecallPreserved')}: {shadowData.recall_preserved ? t('hostAgentConfiguredYes') : t('hostAgentConfiguredNo')}</div>
             <div>{t('indexTreeShadowDroppedPaths')}: {shadowData.dropped_paths.length}</div>
-            <div>default_search_mutated: {String(shadowData.default_search_mutated)}</div>
-            <div>default_smart_search_mutated: {String(shadowData.default_smart_search_mutated)}</div>
+            <div>{t('indexTreeShadowSearchMutated')}: {shadowData.default_search_mutated ? t('hostAgentConfiguredYes') : t('hostAgentConfiguredNo')}</div>
+            <div>{t('indexTreeShadowSmartSearchMutated')}: {shadowData.default_smart_search_mutated ? t('hostAgentConfiguredYes') : t('hostAgentConfiguredNo')}</div>
           </div>
         )}
       </GlassCard>

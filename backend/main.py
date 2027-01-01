@@ -12,6 +12,22 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from backend.adapter.cli_adapter import CLIAdapter, CLIError
 from backend import config
+from backend.core.security import (
+    is_ai_route_path,
+    is_local_only_control_path,
+    is_loopback_host,
+    is_loopback_origin,
+    is_remote_ai_disabled,
+    is_remote_listener_mode,
+)
+from backend.features.ask.router import router as ask_feature_router
+from backend.features.brief.router import router as brief_feature_router
+from backend.features.capture.router import router as capture_feature_router
+from backend.features.media.router import router as media_feature_router
+from backend.features.public_link.router import router as public_link_feature_router
+from backend.features.reader.router import router as reader_feature_router
+from backend.features.search.router import router as search_feature_router
+from backend.features.system.router import router as system_feature_router
 from backend.models.response import APIResponse
 from backend.version_info import get_gui_version
 from backend.public_link_auth import (
@@ -23,20 +39,17 @@ from backend.public_link_auth import (
     get_session_token,
 )
 from backend.routers import (
-    entities,
+    aggregate,
+    dashboard,
     geocode,
     health,
     host_agent,
-    imports,
     index_diag,
     index_tree,
-    aggregate,
-    dashboard,
     journals,
     maintenance,
     public_link,
     search,
-    stats,
 )
 
 logging.basicConfig(
@@ -49,7 +62,7 @@ logger = logging.getLogger(__name__)
 app = FastAPI(
     title="Life Index GUI Backend",
     version=get_gui_version(),
-    description="API layer between GUI frontend and v1.x CLI",
+    description="Thin L4 BFF between Life Index GUI 1.0 and life-index CLI v2.1.0+",
 )
 
 app.add_middleware(
@@ -62,29 +75,46 @@ app.add_middleware(
 
 
 # ---------------------------------------------------------------------------
-# Public-link auth middleware
+# Security & channel-isolation middleware
 # ---------------------------------------------------------------------------
+
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
 
 @app.middleware("http")
 async def public_link_auth_middleware(request: Request, call_next):  # noqa: ANN001
-    """Fail-closed cookie check for all /api/* routes when auth env is enabled.
+    """Enforce desktop loopback host/origin guards and fail-closed remote auth.
 
-    - Every /api/* request requires the session cookie matching
-      LIFE_INDEX_PUBLIC_LINK_SESSION_TOKEN.
-    - /api/public-link/* routes are blocked entirely (403) in auth mode.
-    - Non-/api routes are untouched.
+    Desktop mode (auth env off):
+    - Rejects non-loopback ``Host`` headers on ``/api/*`` (blocks DNS rebinding).
+    - Rejects cross-origin ``Origin`` headers on mutating ``/api/*`` requests.
+
+    Remote listener mode (auth env on):
+    - Every ``/api/*`` request requires the session cookie matching
+      ``LIFE_INDEX_PUBLIC_LINK_SESSION_TOKEN``.
+    - Local-only control & configuration routes (``/api/public-link/*``,
+      ``/api/v1/remote/*``, ``/api/system/config*``) are blocked with 403.
+    - When ``LIFE_INDEX_REMOTE_AI_DISABLED=1`` (e.g. Cloudflare Quick Tunnel,
+      which does not support SSE), AI+ routes are blocked with 403.
     """
     path: str = request.url.path or ""
 
     if not path.startswith("/api/"):
         return await call_next(request)
 
-    if auth_env_enabled():
-        # Block public-link control endpoints entirely in auth mode
-        if path.startswith("/api/public-link/"):
+    if is_remote_listener_mode():
+        # Block local-only control and config-mutation endpoints in remote auth mode
+        if is_local_only_control_path(path):
             payload = APIResponse.error_response(
                 "PUBLIC_LINK_AUTH_BLOCKED",
-                "Public-link control endpoints are unavailable when token-gated auth is active.",
+                "Local control and configuration endpoints are unavailable on remote listeners.",
+            )
+            return JSONResponse(status_code=403, content=payload.model_dump())
+
+        if is_remote_ai_disabled() and is_ai_route_path(path):
+            payload = APIResponse.error_response(
+                "REMOTE_CHANNEL_AI_DISABLED",
+                "AI+ streaming is unavailable on this remote transport channel.",
             )
             return JSONResponse(status_code=403, content=payload.model_dump())
 
@@ -109,6 +139,23 @@ async def public_link_auth_middleware(request: Request, call_next):  # noqa: ANN
                 "Valid session cookie required.",
             )
             return JSONResponse(status_code=401, content=payload.model_dump())
+    else:
+        host_header = request.headers.get("host", "")
+        if host_header and not is_loopback_host(host_header):
+            payload = APIResponse.error_response(
+                "HOST_NOT_ALLOWED",
+                "Non-loopback Host header rejected on local desktop backend.",
+            )
+            return JSONResponse(status_code=403, content=payload.model_dump())
+
+        if request.method.upper() in _MUTATING_METHODS:
+            origin = request.headers.get("origin")
+            if origin and not is_loopback_origin(origin, config.CORS_ORIGINS):
+                payload = APIResponse.error_response(
+                    "ORIGIN_NOT_ALLOWED",
+                    "Cross-origin write request rejected on local desktop backend.",
+                )
+                return JSONResponse(status_code=403, content=payload.model_dump())
 
     return await call_next(request)
 
@@ -188,19 +235,26 @@ async def unhandled_exception_handler(
 app.add_exception_handler(Exception, unhandled_exception_handler)
 
 app.include_router(health.router, prefix="/api")
-app.include_router(imports.router, prefix="/api")
+app.include_router(geocode.router, prefix="/api")
 app.include_router(index_diag.router, prefix="/api")
 app.include_router(aggregate.router, prefix="/api")
 app.include_router(dashboard.router, prefix="/api")
-app.include_router(stats.router, prefix="/api")
 app.include_router(journals.router, prefix="/api")
 app.include_router(search.router, prefix="/api")
 app.include_router(index_tree.router, prefix="/api")
-app.include_router(entities.router, prefix="/api")
-app.include_router(geocode.router, prefix="/api")
 app.include_router(host_agent.router, prefix="/api")
 app.include_router(maintenance.router, prefix="/api")
 app.include_router(public_link.router, prefix="/api")
+
+# GUI 1.0 CLI v2.1.0 feature routers (stateless BFF)
+app.include_router(system_feature_router, prefix="/api")
+app.include_router(capture_feature_router, prefix="/api")
+app.include_router(reader_feature_router, prefix="/api")
+app.include_router(media_feature_router, prefix="/api")
+app.include_router(search_feature_router, prefix="/api")
+app.include_router(brief_feature_router, prefix="/api")
+app.include_router(ask_feature_router, prefix="/api")
+app.include_router(public_link_feature_router, prefix="/api")
 
 
 @app.api_route("/api/attachments/{file_path:path}", methods=["GET", "HEAD"])

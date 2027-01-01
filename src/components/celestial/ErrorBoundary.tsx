@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { useRouteError } from 'react-router';
 import { GlassCard } from './GlassCard';
 import { useTranslation } from '@/hooks/useTranslation';
+import { attemptChunkReloadOnce, isStaleChunkError } from '@/lib/lazy-route';
 
 interface Props {
   children: React.ReactNode;
@@ -43,7 +45,21 @@ export class ErrorBoundary extends React.Component<Props, State> {
   }
 }
 
-function DefaultFallback({ error }: { error?: Error }) {
+export function RouteErrorBoundary() {
+  const routeError = useRouteError();
+  const error = routeError instanceof Error ? routeError : undefined;
+  const staleChunk = isStaleChunkError(routeError);
+
+  useEffect(() => {
+    if (staleChunk) {
+      attemptChunkReloadOnce();
+    }
+  }, [staleChunk]);
+
+  return <DefaultFallback error={error} staleChunk={staleChunk} />;
+}
+
+function DefaultFallback({ error, staleChunk = false }: { error?: Error; staleChunk?: boolean }) {
   const { t } = useTranslation();
 
   return (
@@ -53,15 +69,15 @@ function DefaultFallback({ error }: { error?: Error }) {
           error_outline
         </span>
         <h2 className="text-lg font-semibold text-[var(--color-primary)] mb-2">
-          {t('loadFailed')}
+          {staleChunk ? t('appUpdatedTitle') : t('loadFailed')}
         </h2>
         <p className="text-sm text-[var(--color-secondary)] mb-6">
-          {t('checkNetwork')}
+          {staleChunk ? t('appUpdatedReloadHint') : t('checkNetwork')}
         </p>
         <button
           type="button"
           onClick={() => window.location.reload()}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer transition-all duration-300 border"
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer transition-colors duration-300 border"
           style={{
             background: 'var(--color-gold-10)',
             borderColor: 'var(--color-gold-25)',

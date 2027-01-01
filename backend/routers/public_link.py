@@ -31,8 +31,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = PROJECT_ROOT / "scripts" / "start-mobile-cloudflare-tunnel.ps1"
 DEFAULT_FRONTEND_PORT = int(os.environ.get("LIFE_INDEX_PUBLIC_LINK_FRONTEND_PORT", "15173"))
 DEFAULT_BACKEND_PORT = int(os.environ.get("LIFE_INDEX_PUBLIC_LINK_BACKEND_PORT", "18021"))
-DEFAULT_BRIDGE_PORT = int(os.environ.get("LIFE_INDEX_PUBLIC_LINK_BRIDGE_PORT", "18791"))
-DEFAULT_WAIT_SECONDS = int(os.environ.get("LIFE_INDEX_PUBLIC_LINK_WAIT_SECONDS", "120"))
+DEFAULT_WAIT_SECONDS = int(os.environ.get("LIFE_INDEX_PUBLIC_LINK_WAIT_SECONDS", "45"))
 DEFAULT_CODE_EXPIRY = int(os.environ.get("LIFE_INDEX_PUBLIC_LINK_CODE_EXPIRY", "120"))
 DEFAULT_TUNNEL_TTL_SECONDS = int(os.environ.get("LIFE_INDEX_REMOTE_LINK_TTL_SECONDS", str(12 * 60 * 60)))
 EVENT_POLL_SECONDS = float(os.environ.get("LIFE_INDEX_PUBLIC_LINK_EVENT_POLL_SECONDS", "1"))
@@ -40,6 +39,7 @@ REMOTE_LINK_SCHEMA_VERSION = "gui.remote_link.v1"
 
 _active_tunnel: dict[str, Any] | None = None
 _start_job: dict[str, Any] | None = None
+_start_process: subprocess.Popen[str] | None = None
 _expiry_timer: threading.Timer | None = None
 _state_lock = threading.Lock()
 
@@ -164,6 +164,9 @@ def _update_start_job(
 
 
 def _fail_start_job(job_id: str, code: str, message: str) -> None:
+    with _state_lock:
+        if _start_job is None or _start_job.get("id") != job_id:
+            return
     clear_code_store()
     _update_start_job(
         job_id,
@@ -172,6 +175,32 @@ def _fail_start_job(job_id: str, code: str, message: str) -> None:
         message=message,
         error={"code": code, "message": message},
     )
+
+
+def _terminate_start_process(process: Any) -> None:
+    """Best-effort termination of an in-flight start subprocess (never raises)."""
+    pid = getattr(process, "pid", None)
+    if os.name == "nt" and isinstance(pid, int) and pid > 0:
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        process.terminate()
+    except Exception:
+        pass
+    try:
+        process.wait(timeout=5)
+    except Exception:
+        try:
+            process.kill()
+        except Exception:
+            pass
 
 
 def _stop_processes(processes: list[dict[str, Any]]) -> None:
@@ -324,7 +353,6 @@ def _normalize_processes(processes: Any) -> list[dict[str, Any]]:
 def _start_command(
     frontend_port: int,
     backend_port: int,
-    bridge_port: int,
     wait_seconds: int,
     session_token: str | None = None,
     one_time_code: str | None = None,
@@ -343,8 +371,6 @@ def _start_command(
         str(frontend_port),
         "-BackendPort",
         str(backend_port),
-        "-BridgePort",
-        str(bridge_port),
         "-TunnelUrlWaitSeconds",
         str(wait_seconds),
     ]
@@ -384,7 +410,7 @@ def _run_start_job(
     tunnel_expires_at: float,
     code_expires_at: float,
 ) -> None:
-    global _active_tunnel
+    global _active_tunnel, _start_process
 
     _update_start_job(
         job_id,
@@ -392,31 +418,71 @@ def _run_start_job(
         phase="launching",
         message="Starting the stable mobile stack and Cloudflare tunnel.",
     )
+    process: subprocess.Popen[str] | None = None
+    stdout = ""
+    stderr = ""
     try:
+        with _state_lock:
+            if _start_job is None or _start_job.get("id") != job_id:
+                return
         _update_start_job(
             job_id,
             status="starting",
             phase="waiting_for_tunnel",
             message="Waiting for Cloudflare to return a tunnel URL.",
         )
-        result = subprocess.run(command, capture_output=True, text=True, timeout=wait_seconds + 30)
-    except subprocess.TimeoutExpired:
-        _fail_start_job(job_id, "PUBLIC_LINK_START_TIMEOUT", "Timed out waiting for Cloudflare tunnel URL.")
-        return
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        cancelled = False
+        with _state_lock:
+            if _start_job is None or _start_job.get("id") != job_id:
+                cancelled = True
+            else:
+                _start_process = process
+        if cancelled:
+            _terminate_start_process(process)
+            return
+        try:
+            stdout, stderr = process.communicate(timeout=wait_seconds + 30)
+        except subprocess.TimeoutExpired:
+            _terminate_start_process(process)
+            try:
+                process.communicate(timeout=2)
+            except subprocess.TimeoutExpired:
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+            _fail_start_job(job_id, "PUBLIC_LINK_START_TIMEOUT", "Timed out waiting for Cloudflare tunnel URL.")
+            return
     except OSError as exc:
         _fail_start_job(job_id, "PUBLIC_LINK_START_FAILED", str(exc))
         return
+    finally:
+        with _state_lock:
+            if _start_process is process:
+                _start_process = None
 
-    if result.returncode != 0:
-        _fail_start_job(
-            job_id,
-            "PUBLIC_LINK_START_FAILED",
-            result.stderr.strip() or result.stdout.strip() or "Cloudflare tunnel script failed.",
+    if process is None:
+        return
+    if process.returncode != 0:
+        detail = (stderr or "").strip() or (stdout or "").strip() or "Cloudflare tunnel script failed."
+        lower_detail = detail.lower()
+        is_timeout = (
+            "timed out" in lower_detail
+            or "timeout" in lower_detail
+            or ("was not found within" in lower_detail and "exited before emitting" not in lower_detail)
         )
+        error_code = "PUBLIC_LINK_START_TIMEOUT" if is_timeout else "PUBLIC_LINK_START_FAILED"
+        _fail_start_job(job_id, error_code, detail)
         return
 
     try:
-        script_payload = _parse_trailing_json(result.stdout)
+        script_payload = _parse_trailing_json(stdout or "")
     except ValueError as exc:
         _fail_start_job(job_id, "PUBLIC_LINK_OUTPUT_INVALID", str(exc))
         return
@@ -446,18 +512,27 @@ def _run_start_job(
         "qrDataUrl": qr_data_url,
     }
 
+    aborted = False
+    clear_codes = False
     with _state_lock:
         if _start_job is None or _start_job.get("id") != job_id:
+            aborted = True
+            clear_codes = _start_job is None
+        else:
+            _active_tunnel = state
+            _start_job.update({
+                "status": "ready",
+                "phase": "ready",
+                "message": "Public link ready.",
+                "updatedAt": _now_iso(),
+                "error": None,
+            })
+    if aborted:
+        if clear_codes:
             clear_code_store()
-            return
-        _active_tunnel = state
-        _start_job.update({
-            "status": "ready",
-            "phase": "ready",
-            "message": "Public link ready.",
-            "updatedAt": _now_iso(),
-            "error": None,
-        })
+        if processes:
+            _stop_processes(processes)
+        return
     _schedule_tunnel_expiry(job_id, tunnel_expires_at)
 
 
@@ -509,7 +584,6 @@ def start_public_link(
 
     frontend_port = _body_int(body, "frontend_port", "frontendPort", default=DEFAULT_FRONTEND_PORT)
     backend_port = _body_int(body, "backend_port", "backendPort", default=DEFAULT_BACKEND_PORT)
-    bridge_port = _body_int(body, "bridge_port", "bridgePort", default=DEFAULT_BRIDGE_PORT)
     wait_seconds = _body_int(body, "wait_seconds", "waitSeconds", default=DEFAULT_WAIT_SECONDS)
     code_expiry = _body_int(body, "code_expiry", "codeExpiry", default=DEFAULT_CODE_EXPIRY)
     tunnel_ttl = _body_int(
@@ -545,7 +619,7 @@ def start_public_link(
     set_code(one_time_code, expires_in=code_expiry)
 
     command = _start_command(
-        frontend_port, backend_port, bridge_port, wait_seconds,
+        frontend_port, backend_port, wait_seconds,
         session_token=session_token,
         one_time_code=one_time_code,
         code_expires_at=code_expires_at,
@@ -579,16 +653,27 @@ def start_public_link(
 
 @router.post("/stop")
 def stop_public_link():
+    global _active_tunnel, _start_job, _start_process
     if _ops_disabled():
         return _error(403, "PUBLIC_LINK_OPS_DISABLED", "Public link controls are disabled for this backend process.")
 
     _expire_active_tunnel_if_needed()
-    if _active_tunnel is None:
-        return APIResponse.success(_public_state(False))
-
     with _state_lock:
         active = dict(_active_tunnel) if _active_tunnel is not None else None
-    if active is not None:
-        _stop_processes(active.get("processes", []))
-    _clear_tunnel_state()
+        job = dict(_start_job) if _start_job is not None else None
+        is_starting = job is not None and job.get("status") == "starting"
+        start_process = _start_process if is_starting else None
+        if active is not None or is_starting:
+            _active_tunnel = None
+            _start_job = None
+            _start_process = None
+
+    if active is not None or is_starting:
+        _cancel_expiry_timer()
+        clear_code_store()
+        if active is not None:
+            _stop_processes(active.get("processes", []))
+        if start_process is not None:
+            _terminate_start_process(start_process)
+
     return APIResponse.success(_public_state(False))

@@ -13,6 +13,10 @@ const requiredDevDeps = ['vite', 'typescript', 'eslint', 'vitest'];
 const requiredBackendModules = ['fastapi', 'uvicorn', 'pydantic_core', 'PIL'];
 const forbiddenMutation = /git (?:fetch|pull)|npm ci|pip install|npm run (?:sync-skill|verify-stack)/i;
 const playbookPath = 'docs/AGENT_UPDATE_PLAYBOOK.md';
+// The single CLI floor (backend/core/contracts.py) and the retired parallel floor
+// (backend/adapter/cli_adapter.py); the plan must only ever honour the former.
+const CLI_FLOOR = '2.1.0';
+const RETIRED_ADAPTER_FLOOR = '1.4.5';
 
 function git(cwd, args) {
   return execFileSync('git', args, {
@@ -44,7 +48,7 @@ function makeCommandRunner({
   invoked,
   pythonVersion = '3.13.5',
   missingBackendModules = [],
-  cliVersion = '1.4.5',
+  cliVersion = CLI_FLOOR,
   cliStatus = 'ok',
   npmOmit = '',
 } = {}) {
@@ -105,11 +109,11 @@ function installFixtureDevDeps(root) {
 function writeFixtureExecutables(root) {
   const bin = join(root, '.fixture-bin');
   mkdirSync(bin, { recursive: true });
-  const cliPayload = JSON.stringify({ package_version: '1.4.5' }).replace(/"/g, '\\"');
+  const cliPayload = JSON.stringify({ package_version: CLI_FLOOR }).replace(/"/g, '\\"');
   const lifeIndex = join(bin, 'life-index');
   writeFileSync(lifeIndex, `#!/bin/sh\nprintf '%s\\n' "${cliPayload}"\n`);
   try { chmodSync(lifeIndex, 0o755); } catch { /* Windows uses the .cmd shim. */ }
-  writeFileSync(join(bin, 'life-index.cmd'), '@echo off\r\necho {"package_version":"1.4.5"}\r\n');
+  writeFileSync(join(bin, 'life-index.cmd'), `@echo off\r\necho {"package_version":"${CLI_FLOOR}"}\r\n`);
 
   const npm = join(bin, 'npm');
   writeFileSync(
@@ -137,7 +141,10 @@ function writeFixtureExecutables(root) {
   );
 }
 
-function writePackageFixture(root, { installDevDeps = true, backendRequirements = false } = {}) {
+function writePackageFixture(
+  root,
+  { installDevDeps = true, backendRequirements = false, cliFloor = CLI_FLOOR } = {},
+) {
   const devDependencies = Object.fromEntries(requiredDevDeps.map((name) => [name, '0.0.0-test']));
   writeFileSync(join(root, '.gitignore'), 'node_modules/\n.fixture-bin/\n');
   writeFileSync(
@@ -150,16 +157,30 @@ function writePackageFixture(root, { installDevDeps = true, backendRequirements 
     }, null, 2)}\n`,
   );
   writeFileSync(join(root, 'package-lock.json'), `${JSON.stringify({ lockfileVersion: 3 })}\n`);
+  const tracked = ['.gitignore', 'package.json', 'package-lock.json'];
+  // Decoy: the retired parallel floor. The plan must never read this file.
   mkdirSync(join(root, 'backend', 'adapter'), { recursive: true });
   writeFileSync(
     join(root, 'backend', 'adapter', 'cli_adapter.py'),
-    'MIN_SUPPORTED_CLI_VERSION = "1.4.5"\n',
+    `MIN_SUPPORTED_CLI_VERSION = "${RETIRED_ADAPTER_FLOOR}"\n`,
   );
+  tracked.push('backend/adapter/cli_adapter.py');
+  // ``cliFloor: null`` omits the SSOT module to exercise the hard-coded fallback.
+  if (cliFloor !== null) {
+    mkdirSync(join(root, 'backend', 'core'), { recursive: true });
+    writeFileSync(
+      join(root, 'backend', 'core', 'contracts.py'),
+      `MIN_CLI_REPO_VERSION = "${cliFloor}"\n`,
+    );
+    tracked.push('backend/core/contracts.py');
+  }
   if (backendRequirements) {
     writeFileSync(join(root, 'backend', 'requirements.txt'), 'fastapi\nuvicorn\npydantic\nPillow\n');
+    tracked.push('backend/requirements.txt');
   }
   if (installDevDeps) installFixtureDevDeps(root);
   writeFixtureExecutables(root);
+  return tracked;
 }
 
 function makeRemoteFixture(options = {}) {
@@ -171,9 +192,8 @@ function makeRemoteFixture(options = {}) {
   mkdirSync(work);
   git(work, ['init', '-b', 'master']);
   configureGitUser(work);
-  writePackageFixture(work, options);
-  git(work, ['add', '.gitignore', 'package.json', 'package-lock.json', 'backend/adapter/cli_adapter.py']);
-  if (options.backendRequirements) git(work, ['add', 'backend/requirements.txt']);
+  const tracked = writePackageFixture(work, options);
+  git(work, ['add', ...tracked]);
   git(work, ['commit', '-m', 'fixture']);
   git(work, ['remote', 'add', 'origin', remote]);
   git(work, ['push', '-u', 'origin', 'master']);
@@ -186,9 +206,8 @@ function makeLocalFixture(options = {}) {
   const root = mkdtempSync(join(tmpdir(), 'life-index-gui-reinstall-local-'));
   git(root, ['init', '-b', 'master']);
   configureGitUser(root);
-  writePackageFixture(root, options);
-  git(root, ['add', '.gitignore', 'package.json', 'package-lock.json', 'backend/adapter/cli_adapter.py']);
-  if (options.backendRequirements) git(root, ['add', 'backend/requirements.txt']);
+  const tracked = writePackageFixture(root, options);
+  git(root, ['add', ...tracked]);
   git(root, ['commit', '-m', 'fixture']);
   return root;
 }
@@ -279,6 +298,10 @@ function assertNoForbiddenInvocations(invoked) {
     assert.equal(planned.envelope.data.reinstall_required, false);
     assert.deepEqual(planned.envelope.data.actions, []);
     assert.equal(planned.envelope.data.recommended_next_step.id, 'none');
+    // The floor the plan enforces is MIN_CLI_REPO_VERSION from backend/core/contracts.py.
+    assert.equal(planned.envelope.data.cli_dependency.cli_minimum_version, CLI_FLOOR);
+    assert.equal(planned.envelope.data.cli_dependency.compatible, true);
+    assert.equal(planned.envelope.data.cli_dependency.status, 'ok');
     assert.deepEqual(
       planned.invoked.filter((command) => command.startsWith('git ') && command.includes(' status ')),
       ['git --no-optional-locks status --porcelain=v1'],
@@ -367,8 +390,12 @@ for (const runnerOptions of [
 }
 
 // CLI dependency mismatch is part of the disposable GUI program-environment replacement decision.
+// CLI 2.0.0 is the B1 regression: it used to pass this plan check against the parallel
+// 1.4.5 floor although the GUI had already dropped its 2.0.0 shims.
 for (const runnerOptions of [
-  { cliVersion: '1.4.4' },
+  { cliVersion: '2.0.0' },
+  { cliVersion: '2.0.9' },
+  { cliVersion: RETIRED_ADAPTER_FLOOR },
   { cliStatus: 'missing' },
   { cliStatus: 'unknown' },
 ]) {
@@ -384,13 +411,63 @@ for (const runnerOptions of [
   }
 }
 
+// CLI 2.0.0 is below the unified 2.1.0 floor: incompatible, with the SSOT floor named as the reason.
+{
+  const fixture = makeRemoteFixture();
+  try {
+    const planned = plan(fixture, { cliVersion: '2.0.0' });
+    const cliDependency = planned.envelope.data.cli_dependency;
+    assert.equal(cliDependency.cli_package_version, '2.0.0');
+    assert.equal(cliDependency.cli_minimum_version, CLI_FLOOR);
+    assert.equal(cliDependency.compatible, false);
+    assert.equal(cliDependency.status, 'incompatible');
+    assert.match(planned.envelope.data.actions[0].reason, /CLI 2\.0\.0 is below the GUI minimum CLI 2\.1\.0/);
+    assertReinstallPlan(planned.envelope, /CLI/i);
+  } finally {
+    rmSync(fixture.base, { recursive: true, force: true });
+  }
+}
+
+// The floor is read from backend/core/contracts.py, never from the adapter's re-export:
+// a higher MIN_CLI_REPO_VERSION in the fixture must reject a CLI at the default floor.
+{
+  const fixture = makeRemoteFixture({ cliFloor: '2.2.0' });
+  try {
+    const planned = plan(fixture);
+    const cliDependency = planned.envelope.data.cli_dependency;
+    assert.equal(cliDependency.cli_minimum_version, '2.2.0');
+    assert.equal(cliDependency.cli_package_version, CLI_FLOOR);
+    assert.equal(cliDependency.compatible, false);
+    assertReinstallPlan(planned.envelope, /below the GUI minimum CLI 2\.2\.0/);
+  } finally {
+    rmSync(fixture.base, { recursive: true, force: true });
+  }
+}
+
+// Without backend/core/contracts.py the plan falls back to the hard-coded 2.1.0 floor,
+// not to the retired adapter literal that is still present in the fixture.
+{
+  const fixture = makeRemoteFixture({ cliFloor: null });
+  try {
+    const atFloor = plan(fixture);
+    assert.equal(atFloor.envelope.data.cli_dependency.cli_minimum_version, CLI_FLOOR);
+    assert.equal(atFloor.envelope.data.cli_dependency.compatible, true);
+    assert.equal(atFloor.envelope.data.reinstall_required, false);
+    const belowFloor = plan(fixture, { cliVersion: '2.0.0' });
+    assert.equal(belowFloor.envelope.data.cli_dependency.compatible, false);
+    assertReinstallPlan(belowFloor.envelope, /CLI/i);
+  } finally {
+    rmSync(fixture.base, { recursive: true, force: true });
+  }
+}
+
 // Multiple replacement reasons remain one human-required action.
 {
   const fixture = makeRemoteFixture({ installDevDeps: false, backendRequirements: true });
   try {
     addRemoteCommit(fixture, 'dedupe.md');
     git(fixture.work, ['fetch', 'origin']);
-    const planned = plan(fixture, { missingBackendModules: ['fastapi'], cliVersion: '1.4.4' });
+    const planned = plan(fixture, { missingBackendModules: ['fastapi'], cliVersion: '2.0.0' });
     assertReinstallPlan(planned.envelope, /behind/i);
     assert.match(planned.envelope.data.actions[0].reason, /Node/i);
     assert.match(planned.envelope.data.actions[0].reason, /backend/i);

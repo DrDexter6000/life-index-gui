@@ -1,73 +1,79 @@
-import { useEffect, useRef, useState } from 'react';
-import { useSearchParams, useNavigate, useLocation } from 'react-router';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useSearchParams, useNavigate } from 'react-router';
 import { publicLinkAPI } from '@/lib/api-client';
+import { getErrorMessage } from '@/lib/error-messages';
 import { useTranslation } from '@/hooks/useTranslation';
 
 export default function PublicLinkExchange() {
-  const { t } = useTranslation();
+  const { t, lang } = useTranslation();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const location = useLocation();
-  const [error, setError] = useState<string | null>(null);
-  const [exchanging, setExchanging] = useState(false);
-  const cleanedFailedCodeRef = useRef(false);
-  const tRef = useRef(t);
-
   const code = searchParams.get('code');
+  const [failure, setFailure] = useState<{ code?: string } | null>(null);
+  const [exchanging, setExchanging] = useState(false);
+  const [typedCode, setTypedCode] = useState('');
 
-  useEffect(() => {
-    tRef.current = t;
-  }, [t]);
-
-  useEffect(() => {
-    if (!code) {
-      if (cleanedFailedCodeRef.current) return;
-      if (location.search) {
-        navigate('/link', { replace: true });
-      }
-      setError(tRef.current('publicLinkExchangeNoCode'));
-      return;
-    }
-
-    let cancelled = false;
+  const exchange = useCallback(async (value: string) => {
     setExchanging(true);
+    setFailure(null);
+    try {
+      const { redirectTo } = await publicLinkAPI.exchange({ code: value });
+      navigate(redirectTo || '/', { replace: true });
+    } catch (error) {
+      setFailure(error as { code?: string });
+      setExchanging(false);
+    }
+  }, [navigate]);
 
-    publicLinkAPI
-      .exchange({ code })
-      .then((data) => {
-        if (cancelled) return;
-        const redirectTo = data.redirectTo || '/';
-        navigate(redirectTo, { replace: true });
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        cleanedFailedCodeRef.current = true;
-        setError(err instanceof Error ? err.message : tRef.current('publicLinkExchangeFailed'));
-        setExchanging(false);
-        // Remove the code from the address bar after preserving the visible error.
-        navigate('/link', { replace: true });
-      })
-      .finally(() => {
-        if (!cancelled) setExchanging(false);
-      });
+  useEffect(() => {
+    if (!code) return;
+    // Out of the address bar and the history before it is used: it works only once.
+    navigate('/link', { replace: true });
+    void exchange(code);
+  }, [code, exchange, navigate]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [code, location.search, navigate]);
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const value = typedCode.trim();
+    if (value) void exchange(value);
+  };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[var(--color-bg)] px-4">
+    <div className="flex justify-center px-4 py-20">
       <div className="w-full max-w-sm text-center">
-        {exchanging && (
-          <p className="text-sm text-[var(--color-secondary)]">
+        {exchanging || code ? (
+          <p className="text-sm text-[var(--color-secondary)]" role="status">
             {t('publicLinkExchangeLoading')}
           </p>
-        )}
-        {error && !exchanging && (
-          <p className="rounded-lg border border-[var(--color-coral)]/25 bg-[var(--color-coral)]/10 p-3 text-sm text-[var(--color-coral)]">
-            {error}
-          </p>
+        ) : (
+          <form onSubmit={handleSubmit}>
+            {failure && (
+              <p className="mb-4 text-sm text-[var(--color-coral)]" role="alert">
+                {failure.code === 'PUBLIC_LINK_CODE_INVALID'
+                  ? t('publicLinkExchangeFailed')
+                  : getErrorMessage(failure, lang)}
+              </p>
+            )}
+            <label htmlFor="public-link-code" className="mb-3 block text-sm leading-relaxed text-[var(--color-secondary)]">
+              {t('publicLinkExchangeNoCode')}
+            </label>
+            <input
+              id="public-link-code"
+              value={typedCode}
+              onChange={(event) => setTypedCode(event.target.value)}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              className="li-ether-input w-full rounded-xl px-4 py-3 text-center text-sm text-[var(--color-primary)]"
+            />
+            <button
+              type="submit"
+              disabled={!typedCode.trim()}
+              className="mt-4 cursor-pointer px-4 py-2 text-sm text-[var(--color-gold)] disabled:cursor-default disabled:opacity-50"
+            >
+              {t('publicLinkExchangeSubmit')}
+            </button>
+          </form>
         )}
       </div>
     </div>

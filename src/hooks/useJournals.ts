@@ -1,69 +1,83 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useMutationState, useQueryClient, type MutationState } from '@tanstack/react-query';
 import {
+  captureAPI,
+  digestAPI,
   journalAPI,
   dashboardAPI,
   healthAPI,
   indexDiagnosticsAPI,
-  entityAPI,
-  entityMaintenanceAPI,
+  mediaAPI,
+  systemAPI,
+  type CreateFragmentRequest,
   type CreateJournalRequest,
+  type DigestListParams,
+  type DigestListResponse,
   type UpdateJournalRequest,
   type SearchParams,
-  type EntityMutationRequest,
+  type SearchResponse,
 } from '@/lib/api-client';
+import type { DigestLinkRequest, JournalConfirmPayload } from '@/api';
 
 // Query keys for cache management
 export const journalKeys = {
   all: ['journals'] as const,
   lists: () => [...journalKeys.all, 'list'] as const,
   list: (filters: SearchParams) => [...journalKeys.lists(), filters] as const,
+  deleted: () => [...journalKeys.all, 'deleted'] as const,
+  deletedList: (params: { limit?: number; offset?: number }) =>
+    [...journalKeys.deleted(), params] as const,
   details: () => [...journalKeys.all, 'detail'] as const,
-  detail: (id: string) => [...journalKeys.details(), id] as const,
+  detail: (id: string, queryKeySuffix = '') =>
+    queryKeySuffix
+      ? ([...journalKeys.details(), id, queryKeySuffix] as const)
+      : ([...journalKeys.details(), id] as const),
+};
+
+export const mediaKeys = {
+  inspect: (relPath: string) => ['media', 'inspect', relPath] as const,
+};
+
+export const systemKeys = {
+  handshake: () => ['system', 'handshake'] as const,
 };
 
 export const dashboardKeys = {
   all: ['dashboard'] as const,
-  stats: () => [...dashboardKeys.all, 'stats'] as const,
   recent: (limit?: number) => [...dashboardKeys.all, 'recent', limit] as const,
-  heatmap: () => [...dashboardKeys.all, 'heatmap'] as const,
-  topics: () => [...dashboardKeys.all, 'topics'] as const,
-  moods: () => [...dashboardKeys.all, 'moods'] as const,
 };
-
-/**
- * Hook for fetching dashboard statistics
- */
-export function useDashboardStats() {
-  return useQuery({
-    queryKey: dashboardKeys.stats(),
-    queryFn: () => dashboardAPI.getStats(),
-    staleTime: 30 * 1000, // 30 seconds
-    retry: 1,
-  });
-}
 
 /**
  * Hook for fetching recent journals
  */
-export function useRecentJournals(limit?: number) {
+export function useRecentJournals(limit?: number, options?: { staleTime?: number }) {
   return useQuery({
     queryKey: dashboardKeys.recent(limit),
     queryFn: () => dashboardAPI.getRecent(limit),
-    staleTime: 30 * 1000,
+    staleTime: options?.staleTime ?? 30 * 1000,
     retry: 1,
   });
 }
 
 /**
- * Hook for fetching a single journal by ID
+ * Hook for fetching a single journal, fragment, or digest by route ID
  */
-export function useJournal(id: string) {
+export function useJournal(id: string, searchParams?: URLSearchParams | null) {
+  const kindSuffix = searchParams?.get('kind') === 'digest'
+    ? `digest:${searchParams.get('date') ?? ''}`
+    : '';
   return useQuery({
-    queryKey: journalKeys.detail(id),
-    queryFn: () => journalAPI.getById(id),
+    queryKey: journalKeys.detail(id, kindSuffix),
+    queryFn: () => journalAPI.getById(id, searchParams),
     enabled: !!id,
     staleTime: 60 * 1000, // 1 minute
-    retry: 1,
+    retry: (failureCount, error) => {
+      const status =
+        error instanceof Error && 'status' in error
+          ? Number((error as { status?: number }).status ?? 0)
+          : 0;
+      if (status === 404) return false;
+      return failureCount < 1;
+    },
   });
 }
 
@@ -80,66 +94,78 @@ export function useJournals() {
 }
 
 /**
- * Hook for searching journals
+ * "Load more" only raises `limit`: keep showing the rows already on screen
+ * while the longer page loads. Any other change starts from a clean slate.
  */
-export function useJournalSearch(params: SearchParams) {
-  const hasCriteria = Boolean(
-    params.query?.length
-    || params.dateStart
-    || params.dateEnd
-    || params.topics?.length
-    || params.moods?.length
-    || params.people?.length,
-  );
+function keepRowsWhenOnlyLimitChanged<TData>(params: { limit?: number }) {
+  const signature = (value: unknown) => JSON.stringify({ ...(value as object), limit: undefined });
+  return (previous: TData | undefined, previousQuery?: { queryKey: readonly unknown[] }) =>
+    previousQuery && signature(previousQuery.queryKey.at(-1)) === signature(params)
+      ? previous
+      : undefined;
+}
 
+export const digestKeys = {
+  all: ['digests'] as const,
+  list: (params: DigestListParams) => [...digestKeys.all, 'list', params] as const,
+};
+
+export function useDigestList(params: DigestListParams = {}, enabled = true) {
   return useQuery({
-    queryKey: journalKeys.list(params),
-    queryFn: () => journalAPI.search(params),
-    enabled: hasCriteria,
+    queryKey: digestKeys.list(params),
+    queryFn: () => digestAPI.list(params),
+    enabled,
+    placeholderData: keepRowsWhenOnlyLimitChanged<DigestListResponse>(params),
     staleTime: 30 * 1000,
     retry: 1,
   });
 }
 
 /**
- * Hook for fetching monthly heatmap data
- * Calls GET /api/heatmap?year=YYYY&month=MM
+ * Hook for searching journals
  */
-export function useHeatmapData(year: number, month: number) {
+export function useJournalSearch(params: SearchParams, enabled = true) {
+  const hasCriteria = Boolean(
+    params.query?.length
+    || params.dateStart
+    || params.dateEnd
+    || params.topics?.length
+    || params.moods?.length
+    || params.people?.length
+    || params.entryKinds?.length
+    || params.hasAttachments === true,
+  );
+
   return useQuery({
-    queryKey: [...dashboardKeys.heatmap(), year, month],
-    queryFn: () => dashboardAPI.getHeatmap(year, month),
-    staleTime: 5 * 60 * 1000,
+    queryKey: journalKeys.list(params),
+    queryFn: () => journalAPI.search(params),
+    enabled: enabled && hasCriteria,
+    placeholderData: keepRowsWhenOnlyLimitChanged<SearchResponse>(params),
+    staleTime: 30 * 1000,
     retry: 1,
   });
 }
 
 /**
- * Hook for fetching topic distribution
+ * Hook for capturing a quick fragment (POST /api/v1/fragments)
  */
-export function useTopicDistribution() {
-  return useQuery({
-    queryKey: dashboardKeys.topics(),
-    queryFn: () => dashboardAPI.getTopics(),
-    staleTime: 5 * 60 * 1000,
-    retry: 1,
+export function useCreateFragment() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (data: CreateFragmentRequest) => captureAPI.createFragment(data),
+    retry: false,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: journalKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
+      queryClient.invalidateQueries({ queryKey: ['archives-brief'] });
+      queryClient.invalidateQueries({ queryKey: healthKeys.check() });
+    },
   });
 }
 
 /**
- * Hook for fetching mood frequency
- */
-export function useMoodFrequency() {
-  return useQuery({
-    queryKey: dashboardKeys.moods(),
-    queryFn: () => dashboardAPI.getMoods(),
-    staleTime: 5 * 60 * 1000,
-    retry: 1,
-  });
-}
-
-/**
- * Hook for creating a new journal
+ * Hook for creating a new journal (POST /api/v1/journals)
  */
 export function useCreateJournal() {
   const queryClient = useQueryClient();
@@ -150,10 +176,102 @@ export function useCreateJournal() {
     onSuccess: () => {
       // Invalidate relevant queries
       queryClient.invalidateQueries({ queryKey: journalKeys.lists() });
-      queryClient.invalidateQueries({ queryKey: dashboardKeys.stats() });
-      queryClient.invalidateQueries({ queryKey: dashboardKeys.recent() });
-      queryClient.invalidateQueries({ queryKey: dashboardKeys.heatmap() });
+      queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
+      queryClient.invalidateQueries({ queryKey: ['archives-brief'] });
+      queryClient.invalidateQueries({ queryKey: healthKeys.check() });
     },
+  });
+}
+
+/**
+ * Hook for applying Save-First confirmation edits (POST /api/v1/journals/{id}/confirm)
+ */
+export function useConfirmJournal() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: JournalConfirmPayload }) =>
+      journalAPI.confirm(id, data),
+    retry: false,
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: journalKeys.details() });
+      queryClient.invalidateQueries({ queryKey: journalKeys.detail(variables.id) });
+      queryClient.invalidateQueries({ queryKey: journalKeys.lists() });
+    },
+  });
+}
+
+/**
+ * Hook for mutating digest related_entries with optimistic-concurrency guards (POST /api/v1/reader/digest/link)
+ */
+export function useLinkDigest() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (body: DigestLinkRequest) => digestAPI.link(body),
+    retry: false,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: journalKeys.details() });
+    },
+  });
+}
+
+/**
+ * Hook for read-only EXIF inspection of one attachment (GET /api/v1/media/inspect/{path})
+ */
+export function useMediaInspect(relPath: string | null, enabled = false) {
+  return useQuery({
+    queryKey: mediaKeys.inspect(relPath ?? ''),
+    queryFn: () => mediaAPI.inspect(relPath ?? ''),
+    enabled: Boolean(relPath && enabled),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+}
+
+/**
+ * Hook for reader-first CLI v2.0.0 startup handshake (GET /api/v1/system/handshake)
+ */
+export function useSystemHandshake() {
+  return useQuery({
+    queryKey: systemKeys.handshake(),
+    queryFn: () => systemAPI.getHandshake(),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+}
+
+/** True only when the running CLI advertises ``journal delete`` in ``journal --help``. */
+export function useCanDeleteJournal(): boolean {
+  const { data } = useSystemHandshake();
+  return data?.capabilities?.journal_delete === true;
+}
+
+/** Tri-state capability probe for routes that should wait for handshake before fetching `/deleted`. */
+export function useDeleteCapability(): {
+  supported: boolean;
+  isLoading: boolean;
+  isSettled: boolean;
+} {
+  const { data, isLoading, isFetched } = useSystemHandshake();
+  return {
+    supported: data?.capabilities?.journal_delete === true,
+    isLoading,
+    isSettled: !isLoading && (isFetched || data !== undefined),
+  };
+}
+
+/** Paginated list of recoverable deleted journals and fragments. */
+export function useDeletedJournals(
+  params: { limit?: number; offset?: number } = {},
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: journalKeys.deletedList(params),
+    queryFn: () => journalAPI.listDeleted(params),
+    enabled,
+    staleTime: 15 * 1000,
+    retry: 1,
   });
 }
 
@@ -168,30 +286,72 @@ export function useUpdateJournal() {
       journalAPI.update(id, data),
     retry: false,
     onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: journalKeys.details() });
       queryClient.invalidateQueries({ queryKey: journalKeys.detail(variables.id) });
       queryClient.invalidateQueries({ queryKey: journalKeys.lists() });
-      queryClient.invalidateQueries({ queryKey: dashboardKeys.recent() });
+      queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
+      queryClient.invalidateQueries({ queryKey: ['archives-brief'] });
+      queryClient.invalidateQueries({ queryKey: ['archives-dashboard'] });
     },
   });
 }
 
 /**
- * Hook for deleting a journal
- * TODO: Implement when backend delete endpoint is ready
+ * Read-only preview of what moving a journal or fragment to Deleted Entries affects.
+ */
+export function usePreviewDeleteJournal() {
+  return useMutation({
+    mutationFn: (id: string) => journalAPI.previewDelete(id),
+    retry: false,
+  });
+}
+
+/**
+ * Move one journal or fragment into recoverable deleted storage (requires preview file_sha256).
  */
 export function useDeleteJournal() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (_id: string) => {
-      // Delete not yet implemented in backend
-      throw new Error('Delete not yet implemented');
-    },
+    mutationFn: ({ id, expectedSha256 }: { id: string; expectedSha256: string }) =>
+      journalAPI.delete(id, expectedSha256),
+    retry: false,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: journalKeys.lists() });
-      queryClient.invalidateQueries({ queryKey: dashboardKeys.stats() });
-      queryClient.invalidateQueries({ queryKey: dashboardKeys.recent() });
-      queryClient.invalidateQueries({ queryKey: dashboardKeys.heatmap() });
+      queryClient.invalidateQueries({ queryKey: journalKeys.deleted() });
+      // Mark other cached entries stale (e.g. referencing journals) without
+      // immediately refetching the just-deleted active detail page into a 404.
+      queryClient.invalidateQueries({ queryKey: journalKeys.details(), refetchType: 'inactive' });
+      queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
+      queryClient.invalidateQueries({ queryKey: ['archives-brief'] });
+      queryClient.invalidateQueries({ queryKey: ['archives-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: healthKeys.check() });
+      queryClient.invalidateQueries({ queryKey: ['index-tree'] });
+    },
+  });
+}
+
+/**
+ * Restore one deleted journal or fragment byte-for-byte.
+ */
+export function useRestoreJournal() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, dryRun = false }: { id: string; dryRun?: boolean }) =>
+      journalAPI.restore(id, dryRun),
+    retry: false,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: journalKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: journalKeys.deleted() });
+      // Mark cached detail pages stale without firing a duplicate refetch alongside
+      // JournalDetail's own explicit refetch() right after restore.
+      queryClient.invalidateQueries({ queryKey: journalKeys.details(), refetchType: 'inactive' });
+      queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
+      queryClient.invalidateQueries({ queryKey: ['archives-brief'] });
+      queryClient.invalidateQueries({ queryKey: ['archives-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: healthKeys.check() });
+      queryClient.invalidateQueries({ queryKey: ['index-tree'] });
     },
   });
 }
@@ -211,18 +371,6 @@ export const indexDiagnosticsKeys = {
   cacheDryRun: () => [...indexDiagnosticsKeys.all, 'cache-dry-run'] as const,
 };
 
-export const entityKeys = {
-  all: ['entities'] as const,
-  stats: () => [...entityKeys.all, 'stats'] as const,
-  list: (type?: string) => [...entityKeys.all, 'list', type] as const,
-  profile: (id?: string) => [...entityKeys.all, 'profile', id] as const,
-  check: () => [...entityKeys.all, 'check'] as const,
-  audit: () => [...entityKeys.all, 'audit'] as const,
-  review: () => [...entityKeys.all, 'review'] as const,
-  candidateEdges: (limit?: number) => [...entityKeys.all, 'candidate-edges', limit] as const,
-  mutations: () => [...entityKeys.all, 'mutations'] as const,
-};
-
 /**
  * Hook for fetching CLI health status.
  * Independent of journal/search queries — degradation does not block M1 flows.
@@ -232,7 +380,10 @@ export function useHealthCheck() {
     queryKey: healthKeys.check(),
     queryFn: async ({ signal }) => {
       const controller = new AbortController();
-      const timeout = globalThis.setTimeout(() => controller.abort(), 10000);
+      // Slow machines can take up to the backend's 30s CLI_HEALTH_TIMEOUT;
+      // keep a 5s buffer so the backend returns its structured error/timeout
+      // instead of the client cutting it off prematurely as unreachable.
+      const timeout = globalThis.setTimeout(() => controller.abort(), 35000);
       signal.addEventListener('abort', () => controller.abort(), { once: true });
 
       try {
@@ -307,126 +458,40 @@ export function useIndexCacheDryRun() {
   });
 }
 
-// ── Entity graph hooks (S4 — Entity Inspection) ────────────────────────
+const INDEX_REBUILD_KEY = ['index-rebuild'] as const;
 
 /**
- * Hook for fetching entity graph statistics.
+ * Desktop-only mutation to rebuild derived FTS + Index B projections.
+ * Runs over the backend serialized write channel and refreshes all diagnostic caches.
  */
-export function useEntityStats(enabled = true) {
-  return useQuery({
-    queryKey: entityKeys.stats(),
-    queryFn: () => entityAPI.getStats(),
-    enabled,
-    staleTime: 60 * 1000,
-    retry: 1,
-  });
-}
-
-/**
- * Hook for listing entities with optional type filter.
- */
-export function useEntityList(type?: string, enabled = true) {
-  return useQuery({
-    queryKey: entityKeys.list(type),
-    queryFn: () => entityAPI.listEntities(type),
-    enabled,
-    staleTime: 60 * 1000,
-    retry: 1,
-  });
-}
-
-/**
- * Hook for fetching entity graph integrity check.
- */
-export function useEntityCheck(enabled = true) {
-  return useQuery({
-    queryKey: entityKeys.check(),
-    queryFn: () => entityAPI.getCheck(),
-    enabled,
-    staleTime: 60 * 1000,
-    retry: 1,
-  });
-}
-
-/**
- * Hook for fetching entity quality audit findings.
- */
-export function useEntityAudit(enabled = true) {
-  return useQuery({
-    queryKey: entityKeys.audit(),
-    queryFn: () => entityAPI.getAudit(),
-    enabled,
-    staleTime: 60 * 1000,
-    retry: 1,
-  });
-}
-
-/**
- * Hook for fetching entity review/curation queue.
- */
-export function useEntityReview(enabled = true) {
-  return useQuery({
-    queryKey: entityKeys.review(),
-    queryFn: () => entityAPI.getReview(),
-    enabled,
-    staleTime: 60 * 1000,
-    retry: 1,
-  });
-}
-
-/**
- * Hook for fetching capped candidate relationship edges.
- */
-export function useEntityCandidateEdges(limit?: number, enabled = true) {
-  return useQuery({
-    queryKey: entityKeys.candidateEdges(limit),
-    queryFn: () => entityAPI.getCandidateEdges(limit),
-    enabled,
-    staleTime: 60 * 1000,
-    retry: 1,
-  });
-}
-
-/**
- * Hook for fetching a confirmed entity profile by stable id.
- */
-export function useEntityProfile(id?: string) {
-  return useQuery({
-    queryKey: entityKeys.profile(id),
-    queryFn: () => entityAPI.getProfile({ id: id ?? '' }),
-    enabled: Boolean(id),
-    staleTime: 60 * 1000,
-    retry: 1,
-  });
-}
-
-// ── Entity mutation hooks (S5 — Guarded Entity Mutation UX) ────────────────
-
-/**
- * Hook for previewing a supported entity mutation (delete or merge_as_alias).
- * Does not modify the graph; returns a preview for user confirmation.
- */
-export function useEntityMutationPreview() {
-  return useMutation({
-    mutationFn: (req: EntityMutationRequest) =>
-      entityMaintenanceAPI.previewMutation(req),
-  });
-}
-
-/**
- * Hook for confirming a previewed entity mutation.
- * Requires the caller to have already shown preview evidence to the user.
- * Sends `previewAccepted: true`, executes serialized CLI mutation, then runs
- * `entity --check`. Invalidates all entity queries on success.
- */
-export function useEntityMutationConfirm() {
+export function useIndexRebuild() {
   const queryClient = useQueryClient();
 
-  return useMutation({
-    mutationFn: (req: EntityMutationRequest) =>
-      entityMaintenanceAPI.confirmMutation(req),
+  const { mutate } = useMutation({
+    mutationKey: INDEX_REBUILD_KEY,
+    mutationFn: (rebuild: boolean = true) => indexDiagnosticsAPI.rebuild(rebuild),
+    retry: false,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: entityKeys.all });
+      queryClient.invalidateQueries({ queryKey: healthKeys.check() });
+      queryClient.invalidateQueries({ queryKey: healthKeys.dataAudit() });
+      queryClient.invalidateQueries({ queryKey: indexDiagnosticsKeys.all });
+      queryClient.invalidateQueries({ queryKey: ['maintenance'] });
+      queryClient.invalidateQueries({ queryKey: ['index-tree'] });
     },
   });
+  // The newest run, including one started before leaving this page and coming back.
+  const latest = useMutationState({
+    filters: { mutationKey: INDEX_REBUILD_KEY },
+    select: (mutation) => mutation.state as MutationState<
+      Awaited<ReturnType<typeof indexDiagnosticsAPI.rebuild>>
+    >,
+  }).at(-1);
+
+  return {
+    mutate,
+    isPending: latest?.status === 'pending',
+    isError: latest?.status === 'error',
+    data: latest?.data,
+    error: latest?.error ?? null,
+  };
 }

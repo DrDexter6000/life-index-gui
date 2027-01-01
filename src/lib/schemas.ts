@@ -52,33 +52,6 @@ export const JournalDetailSchema = z.object({
   })).default([]),
 });
 
-// ── Dashboard schemas ──────────────────────────────────────────────────────
-
-export const DashboardStatsSchema = z.object({
-  totalJournals: z.number(),
-  totalWords: z.number(),
-  activeDays: z.number(),
-  streakDays: z.number(),
-  avgWordsPerDay: z.number(),
-});
-
-export const TopicDistributionSchema = z.object({
-  name: z.string(),
-  count: z.number(),
-  color: z.string().default('#CBD5E1'),
-});
-
-export const MoodFrequencySchema = z.object({
-  name: z.string(),
-  count: z.number(),
-});
-
-export const HeatmapDaySchema = z.object({
-  date: z.string(),
-  count: z.number(),
-  level: z.number(),
-});
-
 // ── GUI-owned Archives dashboard v1 ───────────────────────────────────────
 
 const LocalMonthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
@@ -389,6 +362,8 @@ export const HostAgentHealthResponseSchema = z.object({
   degraded: z.boolean().optional(),
   mode: z.string().min(1).optional(),
   reason: z.string().nullable().optional(),
+  state: z.enum(['ready', 'not_configured', 'configured_unreachable', 'disabled_on_channel']).optional(),
+  configured: z.boolean().optional(),
   runtime: z.record(z.string(), z.unknown()).optional(),
   checks: z.array(z.record(z.string(), z.unknown())).default([]),
 }).passthrough();
@@ -566,462 +541,61 @@ export const PublicLinkEventSchema = z.object({
   data: PublicLinkStatusSchema,
 });
 
-// ── Entity schemas (S4 — Entity Graph Inspection) ──────
-
-export const EntityStatsSchema = z.object({
-  total_entities: z.number(),
-  total_relationships: z.number(),
-}).passthrough();
-
-export const EntityItemSchema = z.object({
-  id: z.string(),
-  type: z.string(),
-  primary_name: z.string(),
-  aliases: z.array(z.string()).default([]),
-  attributes: z.record(z.string(), z.unknown()).default({}),
-  relationships: z.array(z.record(z.string(), z.unknown())).default([]),
-}).passthrough();
-
-export const EntityListSchema = z.union([
-  z.array(EntityItemSchema),
-  z
-    .object({
-      entities: z.array(EntityItemSchema).optional(),
-      items: z.array(EntityItemSchema).optional(),
-    })
-    .passthrough(),
-]);
-
-export const EntityCheckSchema = z.object({
-  issues: z.array(z.union([z.string(), z.record(z.string(), z.unknown())])).default([]),
-  total_entities: z.number().optional(),
-}).passthrough();
-
-export const EntityAuditSchema = z.object({
-  issues: z.array(z.union([z.string(), z.record(z.string(), z.unknown())])).default([]),
-  summary: z.record(z.string(), z.number()).default({}),
-}).passthrough();
-
-export const EntityReviewSchema = z.object({
-  queue: z.array(z.record(z.string(), z.unknown())).default([]),
-  total: z.number().default(0),
-}).passthrough();
-
-export const CandidateEdgeSchema = z.record(z.string(), z.unknown());
-
-export const CandidateEdgesResponseSchema = z.object({
-  candidates: z.array(CandidateEdgeSchema).default([]),
-  total: z.number().default(0),
-  schemaVersion: z.string().optional(),
-  provenance: z.unknown().optional(),
-});
-
-export const EntityCandidateEdgesSchema = CandidateEdgesResponseSchema;
-
-export const EntityProfileIdentitySchema = z.object({
-  entity_id: z.string(),
-  primary_name: z.string(),
-  aliases: z.array(z.string()).default([]),
-  type: z.string(),
-  kind: z.string().nullable().optional(),
-  status: z.string().default('confirmed'),
-  is_self: z.boolean().default(false),
-}).passthrough();
-
-export const EntityProfileRelationshipSchema = z.object({
-  target: z.string(),
-  target_name: z.string().optional(),
-  relation: z.string().optional(),
-  source: z.string().optional(),
-  created_at: z.string().nullable().optional(),
-  status: z.string().default('confirmed'),
-  evidence: z.array(z.string()).default([]),
-}).passthrough();
-
-export const EntityProfileMentionSchema = z.object({
-  rel_path: z.string(),
-  date: z.string().optional(),
-  title: z.string().optional(),
-}).passthrough();
-
-export const EntityProfileStatsSchema = z.object({
-  first_mention: z.string().nullable().optional(),
-  latest_mention: z.string().nullable().optional(),
-  mention_count: z.number().default(0),
-  relationship_count: z.number().default(0),
-}).passthrough();
-
-export const EntityProfileSchema = z.object({
-  identity: EntityProfileIdentitySchema,
-  relationships: z.array(EntityProfileRelationshipSchema).default([]),
-  mentions: z.array(EntityProfileMentionSchema).default([]),
-  evidence: z.array(z.string()).default([]),
-  stats: EntityProfileStatsSchema.default({
-    mention_count: 0,
-    relationship_count: 0,
-  }),
-  schemaVersion: z.string().optional(),
-  provenance: z.unknown().optional(),
-}).passthrough();
-
-// ── Entity mutation schemas (S5 — Guarded Entity Mutation UX) ─────────────
-
-export const EntityMutationPreviewSchema = z.object({
-  operation: z.string(),
-  preview: z.record(z.string(), z.unknown()),
-  requiresConfirmation: z.boolean(),
-  schemaVersion: z.string().optional(),
-  provenance: z.unknown().optional(),
-}).passthrough();
-
-export const EntityMutationConfirmSchema = z.object({
-  operation: z.string(),
-  mutation: z.record(z.string(), z.unknown()),
-  postCheck: z.unknown(),
-  postCheckOk: z.boolean(),
-  schemaVersion: z.string().optional(),
-  provenance: z.unknown().optional(),
-}).passthrough();
-
-// ── Import schemas (M3 — Tranche A fixture import) ────────────────────────
-// All import schemas use .passthrough() so additive CLI fields are not stripped.
-// Frontend types must not include backend temp file path fields.
-
-// Nested record schemas
-
-export const ImportProposalJournalSchema = z.object({
-  date_time: z.string().optional(),
-  date: z.string().optional(),
-  title: z.string(),
-  content: z.string().optional(),
-}).passthrough();
-
-export const ImportProposalAttachmentSchema = z.object({
-  name: z.string().optional(),
-  attachment_id: z.string().optional(),
-  source_ref: z.string().optional(),
-  source_sha256: z.string().optional(),
-  source_rel_path: z.string().optional(),
-  target_rel_path: z.string().optional(),
-  media_type: z.string().optional(),
-  size_bytes: z.number().optional(),
-  copy_mode: z.string().optional(),
-  conflict: z.unknown().optional(),
-}).passthrough();
-
-export const ImportConflictSchema = z.object({
-  type: z.string().optional(),
-  code: z.string().optional(),
-  message: z.string().optional(),
-  severity: z.string().optional(),
-  runnable: z.boolean().optional(),
-  existing_path: z.string().optional(),
-  resolution: z.string().optional(),
-}).passthrough();
-
-export const ImportWarningSchema = z.object({
-  code: z.string(),
-  message: z.string().optional(),
-  severity: z.string().optional(),
-  runnable: z.boolean().optional(),
-}).passthrough();
-
-export const ImportCreatedFileSchema = z.object({
-  kind: z.string(),
-  rel_path: z.string(),
-  sha256_after: z.string().optional(),
-  size_bytes: z.number().optional(),
-  created_by_import: z.boolean().optional(),
-}).passthrough();
-
-export const ImportProposalSchema = z.object({
-  proposal_id: z.string(),
-  source_record_id: z.string().optional(),
-  journal: ImportProposalJournalSchema.optional(),
-  attachments: z.array(ImportProposalAttachmentSchema).optional(),
-  conflicts: z.array(ImportConflictSchema).optional(),
-  warnings: z.array(ImportWarningSchema).optional(),
-  confidence: z.unknown().optional(),
-  dedup_status: z.string().optional(),
-}).passthrough();
-
-export const ImportSourceSchema = z.object({
-  adapter_id: z.string(),
-  record_count: z.number().optional(),
-}).passthrough();
-
-export const ImportSummarySchema = z.object({
-  proposed_journal_count: z.number().optional(),
-  proposed_attachment_count: z.number().optional(),
-  conflict_count: z.number().optional(),
-  warning_count: z.number().optional(),
-}).passthrough();
-
-export const ImportWriteSetPreviewSchema = z.object({
-  create_files: z.array(z.unknown()).optional(),
-  update_files: z.array(z.unknown()).optional(),
-  delete_files: z.array(z.unknown()).optional(),
-}).passthrough();
-
-export const ImportPostRunActionsSchema = z.object({
-  index_rebuild_recommended: z.boolean().optional(),
-}).passthrough();
-
-export const ImportErrorSchema = z.object({
-  code: z.string(),
-  severity: z.string().optional(),
-  scope: z.string().optional(),
-  retryable: z.boolean().optional(),
-  user_message: z.string().optional(),
-  detail: z.unknown().optional(),
-  remediation: z.string().optional(),
-  phase: z.string().optional(),
-}).passthrough();
-
-// Top-level response schemas — one per CLI import command
-
-export const ImportPlanResponseSchema = z.object({
-  schema_version: z.string(),
-  import_id: z.string(),
-  dry_run: z.boolean(),
-  plan_fingerprint: z.string().optional(),
-  idempotency_key: z.string().optional(),
-  source: ImportSourceSchema.optional(),
-  summary: ImportSummarySchema.optional(),
-  proposals: z.array(ImportProposalSchema).optional(),
-  write_set_preview: ImportWriteSetPreviewSchema.optional(),
-  conflicts: z.array(ImportConflictSchema).optional(),
-  warnings: z.array(ImportWarningSchema).optional(),
-  errors: z.array(ImportErrorSchema).optional(),
-}).passthrough();
-
-export const ImportRunResponseSchema = z.object({
-  schema_version: z.string(),
-  import_id: z.string(),
-  state: z.string(),
-  plan_fingerprint: z.string().optional(),
-  idempotency_key: z.string().optional(),
-  created_journal_count: z.number().optional(),
-  created_attachment_count: z.number().optional(),
-  created_files: z.array(ImportCreatedFileSchema).optional(),
-  rollback_manifest_rel_path: z.string().optional(),
-  post_run_actions: ImportPostRunActionsSchema.optional(),
-  errors: z.array(ImportErrorSchema).optional(),
-}).passthrough();
-
-export const ImportStatusResponseSchema = z.object({
-  schema_version: z.string(),
-  import_id: z.string(),
-  state: z.string(),
-  counts: z.record(z.string(), z.unknown()).optional(),
-  last_error: ImportErrorSchema.optional(),
-  rollback_available: z.unknown().optional(),
-  rollback_manifest_rel_path: z.string().optional(),
-}).passthrough();
-
-export const ImportRollbackResponseSchema = z.object({
-  schema_version: z.string(),
-  import_id: z.string(),
-  state: z.string(),
-  deleted_count: z.number().optional(),
-  rollback_manifest_rel_path: z.string().optional(),
-  errors: z.array(ImportErrorSchema).optional(),
-}).passthrough();
-
-// ── Import review schemas (M7 — historical-photo review queue & batch) ────
-// The frozen CLI emits data.schema_version = "import_review.v1" for validate,
-// stage, reviews list, review queue, review status, confirm-edit, and rebind.
-// The CLI import job is the sole durable authority; these schemas model its
-// GUI-facing projection additively (passthrough) so additive CLI fields
-// survive, while preserving the absent-vs-present-empty distinction for every
-// optional collection — they are `.optional()`, never `.default([])`.
-
-/** Proposal states are exactly these six (review.py STATE_*). No second model. */
-export const ImportReviewStateSchema = z.enum([
-  'pending',
-  'confirmed',
-  'skipped',
-  'stale',
-  'batching',
-  'imported',
-]);
-
-/** Editable journal fields an edit payload may carry (review.py _EDITABLE_JOURNAL_FIELDS). */
-export const ImportReviewEditableJournalSchema = z.object({
-  title: z.string().optional(),
-  date: z.string().optional(),
-  topic: z.string().optional(),
-  tags: z.array(z.string()).optional(),
-  content: z.string().optional(),
-}).passthrough();
-
-/** Proposal-level date resolution (status: exif_authoritative|user_confirmed|unresolved). */
-export const ImportDateResolutionSchema = z.object({
-  status: z.string().optional(),
-  date: z.string().optional(),
-}).passthrough();
-
-/**
- * A projected conflict/warning. Adapter messages can embed a source locator,
- * so only structured code/severity (+ runnable) are surfaced — never message
- * text. `format`/`preview_available` appear on persisted scan-level warnings.
- */
-export const ImportReviewAdvisorySchema = z.object({
-  code: z.string().optional(),
-  severity: z.string().optional(),
-  runnable: z.boolean().optional(),
-  format: z.string().optional(),
-  preview_available: z.boolean().optional(),
-}).passthrough();
-
-/**
- * A selectable source_fact attachment. The CLI emits attachment_id / source_ref
- * / media_type / size / selected only (no filesystem path); `selected` is the
- * real flag the UI binds and is always present in the projection.
- */
-export const ImportReviewAttachmentSchema = z.object({
-  attachment_id: z.string(),
-  source_ref: z.string().optional(),
-  media_type: z.string().optional(),
-  size: z.number().optional(),
-  selected: z.boolean(),
-}).passthrough();
-
-/** Shared GUI-facing projection of a single review proposal (review_queue page). */
-export const ImportReviewProposalSchema = z.object({
-  proposal_id: z.string(),
-  state: ImportReviewStateSchema,
-  journal: ImportReviewEditableJournalSchema.optional(),
-  date_resolution: ImportDateResolutionSchema.optional(),
-  conflicts: z.array(ImportReviewAdvisorySchema).optional(),
-  warnings: z.array(ImportReviewAdvisorySchema).optional(),
-  available_attachments: z.array(ImportReviewAttachmentSchema).optional(),
-}).passthrough();
-
-/** Server-authoritative per-state counts (queue_counts). */
-export const ImportQueueCountsSchema = z.record(z.string(), z.number().int());
-
-/**
- * The frozen CLI ``_child_batch_projection`` (tools/ingest/review.py) — the
- * exact safe fields the UI reads to gate rollback. ``import_id`` and
- * ``rollback_available`` are required; ``rollback_available`` is a strict
- * boolean (never unknown / coerced / truthy), so a missing or non-boolean
- * value fails closed instead of silently enabling a rollback button.
- * ``created_at`` / ``updated_at`` are nullable-optional: the CLI emits them
- * when a batch has run, but a not-yet-run batch may omit them, and a missing
- * timestamp must never fail the whole status parse.
- */
-export const ImportReviewBatchSchema = z.object({
-  import_id: z.string(),
-  state: z.string().nullable(),
-  proposal_ids: z.array(z.string()),
-  proposal_count: z.number().int().nonnegative(),
-  created_at: z.string().nullable().optional(),
-  updated_at: z.string().nullable().optional(),
-  rollback_available: z.boolean(),
-}).passthrough();
-
-/** A parent review job summary on the reviews-list surface. */
-export const ImportReviewJobSummarySchema = z.object({
-  import_id: z.string(),
-  state: z.string().optional(),
-  queue_counts: ImportQueueCountsSchema.optional(),
-  active_child_id: z.string().nullable().optional(),
-  recovery_required: z.boolean().optional(),
-  authority_status: z.string().nullable().optional(),
-  plan_revision: z.number().int().optional(),
-  queue_revision: z.number().int().optional(),
-  created_at: z.string().nullable().optional(),
-  updated_at: z.string().nullable().optional(),
-}).passthrough();
-
-/**
- * The import_review.v1 envelope shared by validate / stage / review queue /
- * review status / confirm-edit / rebind. All collection fields are optional
- * (absent vs present-empty preserved). `queue_counts` and `queue_revision`
- * are server-authoritative — never derive counts locally. Identity is
- * variant-dependent (stage/confirm expose `parent_id`, queue/status expose
- * `import_id`), so both are modeled additively.
- */
-export const ImportReviewResponseSchema = z.object({
-  schema_version: z.string(),
-  parent_id: z.string().optional(),
-  import_id: z.string().optional(),
-  kind: z.string().optional(),
-  state: z.string().optional(),
-  // Authority tokens / revisions (server-authoritative).
-  source_root_identity: z.string().optional(),
-  plan_fingerprint: z.string().optional(),
-  idempotency_key: z.string().optional(),
-  queue_revision: z.number().int().optional(),
-  plan_revision: z.number().int().optional(),
-  queue_counts: ImportQueueCountsSchema.optional(),
-  proposal_states: z.record(z.string(), ImportReviewStateSchema).optional(),
-  // Recovery / authority facts (surfaced verbatim from the backend envelope).
-  active_child_id: z.string().nullable().optional(),
-  recovery_required: z.boolean().optional(),
-  authority_status: z.string().nullable().optional(),
-  rebound: z.boolean().optional(),
-  readable: z.boolean().optional(),
-  reason_code: z.string().nullable().optional(),
-  // Pagination (review queue page).
-  total_all: z.number().int().optional(),
-  total_filtered: z.number().int().optional(),
-  offset: z.number().int().optional(),
-  limit: z.number().int().optional(),
-  has_more: z.boolean().optional(),
-  next_offset: z.number().int().nullable().optional(),
-  // OPTIONAL collections — absent vs present-empty preserved (no default).
-  proposals: z.array(ImportReviewProposalSchema).optional(),
-  proposal: ImportReviewProposalSchema.optional(),
-  warnings: z.array(ImportReviewAdvisorySchema).optional(),
-  batches: z.array(ImportReviewBatchSchema).optional(),
-}).passthrough();
-
-/** The ``import reviews`` list envelope (jobs + has_more, always present). */
-export const ImportReviewsListResponseSchema = z.object({
-  schema_version: z.string(),
-  jobs: z.array(ImportReviewJobSummarySchema),
-  has_more: z.boolean(),
-}).passthrough();
-
-/**
- * Preview metadata sidecar (the x-preview-metadata header). The backend strips
- * source_rel_path / source_sha256 (locators/hashes) before emitting; this
- * schema models ONLY the exact safe fields and intentionally does NOT
- * passthrough, so any locator/hash that slipped into the header is stripped
- * before the UI sees it. Every field is required and literal/strict: the
- * client re-verifies identity and size against the request before trusting any
- * byte, then parses with this schema as a final locator-stripping guard. Never
- * log or surface the parsed object's bytes/paths.
- */
-export const ImportPreviewMetadataSchema = z.object({
-  schema_version: z.literal('import_preview.v1'),
-  parent_id: z.string(),
-  proposal_id: z.string(),
-  attachment_id: z.string(),
-  size_bytes: z.number().int().nonnegative(),
-  media_type: z.literal('image/jpeg'),
-  available: z.literal(true),
-});
-
 // ── Maintenance schemas (M33 — Data Doctor Repair UI) ──────────────────────
 // All maintenance schemas use .passthrough() so additive CLI envelope fields
 // are not stripped. Frontend code must not assume fields beyond what is
 // explicitly declared.
+//
+// Every maintenance payload may carry the CLI failure envelope fields:
+// `success` (explicit on m33 envelopes) and `error`, which is `null`, a plain
+// string (adapter fallback such as "maintenance-repair-dry-run-unavailable"),
+// or a structured `{ code, message }`. A payload without `success === true`
+// must never be treated as a success.
+
+export const MaintenanceCliErrorSchema = z.union([
+  z.string(),
+  z.record(z.string(), z.unknown()),
+  z.null(),
+]);
 
 export const MaintenanceAuditIssueSchema = z.record(z.string(), z.unknown());
 
+/**
+ * `issues` is required on purpose: a payload without it (an empty-object or
+ * truncated adapter result) must fail validation rather than silently read as
+ * "no issues". Additive CLI fields (e.g. `summary`) survive via passthrough.
+ */
 export const MaintenanceAuditResponseSchema = z.object({
   schema_version: z.string(),
-  issues: z.array(MaintenanceAuditIssueSchema).default([]),
+  issues: z.array(MaintenanceAuditIssueSchema),
+  success: z.boolean().optional(),
+  error: MaintenanceCliErrorSchema.optional(),
 }).passthrough();
+
+/**
+ * Shared fail-closed predicate for a parsed audit payload. True only when the
+ * payload does not carry a failure envelope: `success` must not be `false`
+ * and `error` must be absent or exactly `null` (`{}`, `""`, `0`, a string or a
+ * dict are all failures). Every consumer — the health page, the index
+ * diagnostics page and the post-check — must treat `false` as "audit failed",
+ * never as "no issues".
+ */
+export function isValidMaintenanceAudit(
+  data: { success?: boolean; error?: unknown } | null | undefined,
+): boolean {
+  if (!data) {
+    return false;
+  }
+  return data.success !== false && (data.error === undefined || data.error === null);
+}
 
 export const MaintenancePlanResponseSchema = z.object({
   schema_version: z.string(),
   issue_id: z.string(),
   repairable: z.boolean().default(false),
   path: z.string().optional(),
+  success: z.boolean().optional(),
+  error: MaintenanceCliErrorSchema.optional(),
 }).passthrough();
 
 export const MaintenanceRepairResponseSchema = z.object({
@@ -1031,4 +605,7 @@ export const MaintenanceRepairResponseSchema = z.object({
   planned_paths: z.array(z.string()).default([]),
   changed_paths: z.array(z.string()).default([]),
   applied: z.boolean(),
+  success: z.boolean().optional(),
+  error: MaintenanceCliErrorSchema.optional(),
+  dry_run_proof: z.string().optional(),
 }).passthrough();

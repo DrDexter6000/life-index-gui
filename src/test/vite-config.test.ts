@@ -19,12 +19,12 @@ describe('vite allowed hosts', () => {
 });
 
 describe('vite manual chunks', () => {
-  it('keeps heavy ECharts packages out of the catch-all vendor chunk', () => {
-    expect(manualChunks('D:/repo/node_modules/echarts/lib/echarts.js')).toBe('echarts-vendor');
-    expect(manualChunks('D:/repo/node_modules/zrender/lib/zrender.js')).toBe('echarts-vendor');
+  it('splits react and motion into dedicated vendor chunks without legacy chart bundles', () => {
+    expect(manualChunks('D:/repo/node_modules/react/index.js')).toBe('react-vendor');
+    expect(manualChunks('D:/repo/node_modules/motion/dist/index.js')).toBe('motion-vendor');
   });
 
-  it('sets the warning limit around the isolated lazy ECharts vendor size', () => {
-    expect(viteConfig.build?.chunkSizeWarningLimit).toBe(1200);
+  it('keeps chunk warning limit tight after removing legacy chart libraries', () => {
+    expect(viteConfig.build?.chunkSizeWarningLimit).toBe(600);
   });
 });

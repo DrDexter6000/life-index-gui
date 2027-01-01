@@ -85,4 +85,103 @@ describe('JournalCard', () => {
     const goldLine = container.querySelector('.journal-card-gold-line');
     expect(goldLine).toBeInTheDocument();
   });
+
+  it('is an unboxed row ruled by a single hairline', () => {
+    renderWithRouter(<JournalCard {...defaultProps} />);
+
+    const row = screen.getByRole('link').firstElementChild;
+    expect(row).toHaveClass('border-b', 'group-hover:border-[var(--color-gold)]/30');
+    expect(row?.className).not.toMatch(/li-journal-card|rounded|bg-|translate/);
+  });
+
+  describe('dirty snippet sanitization', () => {
+    it('strips Markdown table pipes and separator rows from the snippet', () => {
+      renderWithRouter(
+        <JournalCard
+          {...defaultProps}
+          excerpt={'| 日期 | 内容 |\n|---|---|\n| 2026-12-23 | 讨论了报价模型 |'}
+        />,
+      );
+
+      const snippet = screen.getByText(/2026-12-23 讨论了报价模型/);
+      expect(snippet.textContent).not.toContain('|');
+      expect(snippet.textContent).not.toContain('---');
+    });
+
+    it('strips bold markers and heading hashes', () => {
+      renderWithRouter(
+        <JournalCard {...defaultProps} excerpt={'## 会议纪要\n今天**SkyVision**进入报价阶段。'} />,
+      );
+
+      const snippet = screen.getByText(/会议纪要 今天SkyVision进入报价阶段。/);
+      expect(snippet.textContent).not.toContain('#');
+      expect(snippet.textContent).not.toContain('**');
+    });
+
+    it('drops a snippet that merely repeats the entry title', () => {
+      renderWithRouter(
+        <JournalCard {...defaultProps} excerpt="Test Journal Entry" />,
+      );
+
+      expect(screen.queryByText('Test Journal Entry')).toBeInTheDocument(); // title still there
+      const titles = screen.getAllByText('Test Journal Entry');
+      expect(titles).toHaveLength(1);
+    });
+
+    it('removes a duplicate leading title prefix before the real snippet text', () => {
+      renderWithRouter(
+        <JournalCard
+          {...defaultProps}
+          excerpt="Test Journal Entry — 会议讨论了 SkyVision Africa 的报价模型。"
+        />,
+      );
+
+      // The duplicated title prefix and its separator are stripped; only the
+      // real snippet prose remains in the two-line preview.
+      expect(screen.getByText('会议讨论了 SkyVision Africa 的报价模型。')).toBeInTheDocument();
+    });
+  });
+
+  describe('search match presentation', () => {
+    it('renders matched title and excerpt terms as marks without HTML injection', () => {
+      const { container } = renderWithRouter(
+        <JournalCard
+          {...defaultProps}
+          title="SkyVision planning"
+          excerpt="Met SKYVISION about drones."
+          highlightTerms={['skyvision', 'drones']}
+        />,
+      );
+
+      expect(screen.getAllByTestId('search-highlight-mark').map((mark) => mark.textContent)).toEqual([
+        'SkyVision',
+        'SKYVISION',
+        'drones',
+      ]);
+      for (const mark of screen.getAllByTestId('search-highlight-mark')) {
+        expect(mark).toHaveClass('li-hl-mark');
+      }
+      expect(container.querySelector('script')).toBeNull();
+    });
+
+    it('shows the approximate-match badge only when requested', () => {
+      const { unmount } = renderWithRouter(<JournalCard {...defaultProps} isApproximateMatch />);
+      expect(screen.getByTestId('journal-card-approx-badge')).toBeInTheDocument();
+      unmount();
+
+      renderWithRouter(<JournalCard {...defaultProps} />);
+      expect(screen.queryByTestId('journal-card-approx-badge')).not.toBeInTheDocument();
+    });
+
+    it('renders an unboxed attachment count indicator only when attachmentCount > 0', () => {
+      const { unmount } = renderWithRouter(<JournalCard {...defaultProps} attachmentCount={3} />);
+      const badge = screen.getByTestId('journal-card-attachment-count');
+      expect(badge).toHaveTextContent('3');
+      expect(badge.className).not.toMatch(/rounded|border/);
+      unmount();
+
+      renderWithRouter(<JournalCard {...defaultProps} attachmentCount={0} />);
+      expect(screen.queryByTestId('journal-card-attachment-count')).not.toBeInTheDocument();
+    });
+  });
 });

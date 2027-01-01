@@ -15,16 +15,50 @@ export interface JournalMetadata {
   links?: string[];
 }
 
+/** Values a lookup or the AI put in, kept apart from what the person typed. */
+export interface FilledMetadata {
+  values: Partial<JournalMetadata>;
+  /** The text the AI read, so later edits can be noticed; null until the AI has filled. */
+  body: string | null;
+}
+
+/** True while a field still holds exactly what was filled in for the person. */
+export function isStillFilled(
+  metadata: JournalMetadata,
+  filled: FilledMetadata | null | undefined,
+  field: keyof JournalMetadata,
+): boolean {
+  const value = filled?.values[field];
+  return Boolean(value?.length) && JSON.stringify(value) === JSON.stringify(metadata[field]);
+}
+
+/** True once the text says something else than what the AI read. Spacing does not count. */
+export function isFilledTextEdited(filled: FilledMetadata | null | undefined, content: string): boolean {
+  return filled?.body != null && filled.body.replace(/\s+/g, '') !== content.replace(/\s+/g, '');
+}
+
 interface JournalDraftState {
   content: string;
   metadata: JournalMetadata;
+  filled: FilledMetadata | null;
   isDirty: boolean;
   lastSaved: Date | null;
+  /** A save outlives the page that started it, so its state lives here. */
+  saving: boolean;
+  /** How a save ended after its page was left: where the entry is, an error, or a neutral notice. */
+  leftSaveOutcome:
+    | { to: string; state?: Record<string, unknown> }
+    | { error: string }
+    | { notice: string; noticeLink?: string }
+    | null;
 }
 
 interface JournalDraftActions {
   setContent: (content: string) => void;
   updateMetadata: (metadata: Partial<JournalMetadata>) => void;
+  /** Put looked-up or AI values in; `body` is the text the AI read. */
+  fillMetadata: (values: Partial<JournalMetadata>, body?: string) => void;
+  setFilled: (filled: FilledMetadata | null) => void;
   addTopic: (topic: string) => void;
   removeTopic: (topic: string) => void;
   addMood: (mood: string) => void;
@@ -64,8 +98,11 @@ export const useJournalDraftStore = create<JournalDraftState & JournalDraftActio
   immer((set) => ({
     content: '',
     metadata: createDefaultMetadata(),
+    filled: null,
     isDirty: false,
     lastSaved: null,
+    saving: false,
+    leftSaveOutcome: null,
 
     setContent: (content) =>
       set((state) => {
@@ -77,6 +114,21 @@ export const useJournalDraftStore = create<JournalDraftState & JournalDraftActio
       set((state) => {
         Object.assign(state.metadata, metadata);
         state.isDirty = true;
+      }),
+
+    fillMetadata: (values, body) =>
+      set((state) => {
+        Object.assign(state.metadata, values);
+        state.filled = {
+          values: { ...state.filled?.values, ...values },
+          body: body ?? state.filled?.body ?? null,
+        };
+        state.isDirty = true;
+      }),
+
+    setFilled: (filled) =>
+      set((state) => {
+        state.filled = filled;
       }),
 
     addTopic: (topic) =>
@@ -156,6 +208,7 @@ export const useJournalDraftStore = create<JournalDraftState & JournalDraftActio
       set((state) => {
         state.content = '';
         state.metadata = createDefaultMetadata();
+        state.filled = null;
         state.isDirty = false;
         state.lastSaved = null;
       }),

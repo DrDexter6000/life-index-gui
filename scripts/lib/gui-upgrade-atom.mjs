@@ -10,7 +10,7 @@ const BACKEND_PYTHON_SUPPORTED_RANGE = '3.11-3.13';
 const BACKEND_PYTHON_MIN = { major: 3, minor: 11 };
 const BACKEND_PYTHON_MAX = { major: 3, minor: 13 };
 const REQUIRED_BACKEND_MODULES = ['fastapi', 'uvicorn', 'pydantic_core', 'PIL'];
-const CLI_MINIMUM_VERSION_FALLBACK = '1.4.5';
+const CLI_MINIMUM_VERSION_FALLBACK = '2.1.0';
 const CLI_VERSION_COMMAND = 'life-index --version';
 const REINSTALL_PLAYBOOK = 'docs/AGENT_UPDATE_PLAYBOOK.md';
 const CLI_FEATURE_GATES = [
@@ -178,10 +178,12 @@ function versionGte(actual, minimum) {
   return comparison == null ? false : comparison >= 0;
 }
 
+// Same floor the backend handshake enforces. backend/core/contracts.py owns it;
+// backend/adapter/cli_adapter.py only re-exports it, so never parse the adapter.
 function readCliMinimumVersion(repoRoot) {
   try {
-    const text = readFileSync(join(repoRoot, 'backend', 'adapter', 'cli_adapter.py'), 'utf8');
-    const match = text.match(/MIN_SUPPORTED_CLI_VERSION\s*=\s*["']([^"']+)["']/);
+    const text = readFileSync(join(repoRoot, 'backend', 'core', 'contracts.py'), 'utf8');
+    const match = text.match(/MIN_CLI_REPO_VERSION\s*=\s*["']([^"']+)["']/);
     return match?.[1] ?? CLI_MINIMUM_VERSION_FALLBACK;
   } catch {
     return CLI_MINIMUM_VERSION_FALLBACK;

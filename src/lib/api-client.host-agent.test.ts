@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { hostAgentAPI } from './api-client';
+import { hostAgentAPI, journalAPI } from './api-client';
 
 const finalResponse = {
   schema_version: 'gui.host_agent.query_response.v1',
@@ -20,6 +20,54 @@ const finalResponse = {
   evidence: [],
   tool_trace: [],
 };
+
+describe('hostAgentAPI.getHealth', () => {
+  it.each([
+    {
+      state: 'ready',
+      configured: true,
+      ready: true,
+      runtime: { kind: 'external-host-agent', interface_version: 'v1', future_field: true },
+    },
+    { state: 'not_configured', configured: false, ready: false, reason: 'host_agent_not_configured' },
+    { state: 'configured_unreachable', configured: true, ready: false, reason: 'host_agent_not_ready' },
+    { state: 'disabled_on_channel', configured: true, ready: false, reason: 'remote_channel_ai_disabled' },
+  ])('maps the bare $state health payload', async (raw) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: vi.fn().mockResolvedValue(JSON.stringify(raw)),
+    } as unknown as Response);
+
+    try {
+      const health = await hostAgentAPI.getHealth();
+
+      expect(fetchSpy).toHaveBeenCalledWith('/api/ask/health', expect.objectContaining({
+        method: 'GET',
+        credentials: 'same-origin',
+      }));
+      expect(health).toMatchObject({
+        schema_version: 'gui.host_agent.health.v1',
+        running: raw.ready,
+        ready: raw.ready,
+        degraded: !raw.ready,
+        mode: raw.ready ? 'READY' : 'UNAVAILABLE',
+        reason: raw.reason ?? raw.state,
+        state: raw.state,
+        configured: raw.configured,
+        checks: [],
+      });
+      if (raw.ready) {
+        expect(health.runtime).toEqual({ kind: 'external-host-agent', interface_version: 'v1' });
+      } else {
+        expect(health.runtime).toBeUndefined();
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
 
 describe('hostAgentAPI.stream', () => {
   it('passes the abort signal and cancels the reader when the consumer disconnects', async () => {
@@ -53,8 +101,16 @@ describe('hostAgentAPI.stream', () => {
       await stream.return?.(undefined);
 
       expect(fetchSpy).toHaveBeenCalledWith(
-        '/api/host-agent/query/stream',
-        expect.objectContaining({ signal: controller.signal }),
+        '/api/ask/stream',
+        expect.objectContaining({
+          signal: controller.signal,
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            query: 'What did I write?',
+            module: 'search',
+            conversation_id: 'conv-api-cleanup',
+          }),
+        }),
       );
       expect(reader.cancel).toHaveBeenCalledTimes(1);
       expect(reader.releaseLock).toHaveBeenCalledTimes(1);
@@ -87,6 +143,110 @@ describe('hostAgentAPI.stream', () => {
         status: 200,
       });
       expect(reader.cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+  it('ignores heartbeat comments while parsing relayed events', async () => {
+    const encoder = new TextEncoder();
+    const reader = {
+      read: vi.fn()
+        .mockResolvedValueOnce({
+          done: false,
+          value: encoder.encode(`: ping\n\nevent: final\ndata: ${JSON.stringify(finalResponse)}\n\n`),
+        })
+        .mockResolvedValue({ done: true, value: undefined }),
+      cancel: vi.fn().mockResolvedValue(undefined),
+      releaseLock: vi.fn(),
+    };
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      body: { getReader: () => reader },
+    } as unknown as Response);
+
+    try {
+      const events = [];
+      for await (const event of hostAgentAPI.stream('heartbeat')) events.push(event);
+
+      expect(events).toHaveLength(1);
+      expect(events[0]?.type).toBe('final');
+      expect(reader.cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('maps relayed error frames to structured API errors', async () => {
+    const encoder = new TextEncoder();
+    const reader = {
+      read: vi.fn().mockResolvedValueOnce({
+        done: false,
+        value: encoder.encode('event: error\ndata: {"code":"HOST_AGENT_STREAM_ERROR","message":"relay failed"}\n\n'),
+      }),
+      cancel: vi.fn().mockResolvedValue(undefined),
+      releaseLock: vi.fn(),
+    };
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      body: { getReader: () => reader },
+    } as unknown as Response);
+
+    try {
+      const stream = hostAgentAPI.stream('error frame');
+      await expect(stream.next()).rejects.toMatchObject({
+        code: 'HOST_AGENT_STREAM_ERROR',
+        message: 'relay failed',
+        status: 200,
+      });
+      expect(reader.cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
+
+describe('journalAPI.batchGet', () => {
+  it('chunks mixed locators at 50 items and normalizes returned journals', async () => {
+    const requestBodies: Array<{ rel_paths: string[]; entry_ids: string[] }> = [];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      requestBodies.push(JSON.parse(String(init?.body)));
+      const items = requestBodies.length === 1 ? [] : [{
+        backlink_state: 'empty',
+        id: 'entry-id',
+        date: '2026-07-15',
+        content: 'Batch content',
+        attachments: [],
+      }];
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        text: vi.fn().mockResolvedValue(JSON.stringify({ ok: true, data: { items }, error: null })),
+      } as unknown as Response;
+    });
+    const relPaths = Array.from({ length: 50 }, (_, index) => `Journals/entry-${index}.md`);
+
+    try {
+      const journals = await journalAPI.batchGet({ relPaths, entryIds: ['entry-id'] });
+
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).toHaveBeenCalledWith('/api/v1/reader/batch-get', expect.objectContaining({
+        method: 'POST',
+        credentials: 'same-origin',
+      }));
+      expect(requestBodies[0]).toEqual({ rel_paths: relPaths, entry_ids: [] });
+      expect(requestBodies[1]).toEqual({ rel_paths: [], entry_ids: ['entry-id'] });
+      expect(journals).toHaveLength(1);
+      expect(journals[0]).toMatchObject({
+        id: 'entry-id',
+        entryId: 'entry-id',
+        content: 'Batch content',
+        attachments: [],
+      });
     } finally {
       vi.restoreAllMocks();
     }

@@ -1,11 +1,9 @@
 import { memo } from 'react';
 import { getMoodConfig, type MoodType } from '@/lib/formatters';
-import type { KeyboardEvent } from 'react';
 
 interface MoodTagProps {
   mood: string;
   showEmoji?: boolean;
-  onClick?: () => void;
 }
 
 /**
@@ -13,7 +11,7 @@ interface MoodTagProps {
  * Tag for mood/emotion display with emoji support
  * Color-coded: gold (happy/excited), cyan (calm/focused), coral (anxious/sad)
  */
-export const MoodTag = memo(function MoodTag({ mood, showEmoji = false, onClick }: MoodTagProps) {
+export const MoodTag = memo(function MoodTag({ mood, showEmoji = false }: MoodTagProps) {
   const config = getMoodConfig(mood);
   const colorType: MoodType = config.color;
 
@@ -37,19 +35,9 @@ export const MoodTag = memo(function MoodTag({ mood, showEmoji = false, onClick 
 
   const colors = colorMap[colorType];
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      onClick?.();
-    }
-  };
-
   return (
-    <button
-      type="button"
-      className={`inline-flex items-center gap-1 px-2 py-[0.125rem] rounded-full text-[0.6875rem] font-medium transition-all duration-300 ${
-        onClick ? 'cursor-pointer hover:opacity-80' : ''
-      }`}
+    <span
+      className="inline-flex items-center gap-1 px-2 py-[0.125rem] rounded-full text-[0.6875rem] font-medium"
       style={{
         fontFamily: 'var(--font-control)',
         background: colors.bg,
@@ -58,11 +46,9 @@ export const MoodTag = memo(function MoodTag({ mood, showEmoji = false, onClick 
         letterSpacing: '0.08em',
         textTransform: 'uppercase',
       }}
-      onClick={onClick}
-      onKeyDown={handleKeyDown}
     >
       {showEmoji && <span>{config.emoji}</span>}
       <span>{config.label}</span>
-    </button>
+    </span>
   );
 });

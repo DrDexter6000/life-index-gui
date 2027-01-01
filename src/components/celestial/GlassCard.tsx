@@ -77,6 +77,7 @@ export const GlassCard = memo(function GlassCard({
         variants={cardVariants}
         data-testid="glasscard-button"
       >
+        {hoverable && <span className="glass-card-hover-rim" aria-hidden="true" />}
         <div className="relative z-[3]">{children}</div>
       </motion.button>
     );
@@ -93,6 +94,7 @@ export const GlassCard = memo(function GlassCard({
       variants={cardVariants}
       data-testid="glasscard-div"
     >
+      {hoverable && <span className="glass-card-hover-rim" aria-hidden="true" />}
       <div className="relative z-[3]">{children}</div>
     </motion.div>
   );

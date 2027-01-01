@@ -1,31 +1,37 @@
 import { useTranslation } from '@/hooks/useTranslation';
 
+export type TimeOfDayBucket = 'morning' | 'afternoon' | 'night' | 'lateNight';
+
+export function getTimeOfDayBucket(date: Date = new Date()): TimeOfDayBucket {
+  const hour = date.getHours();
+  if (hour >= 6 && hour < 12) return 'morning';
+  if (hour >= 12 && hour < 18) return 'afternoon';
+  if (hour >= 18 && hour < 24) return 'night';
+  return 'lateNight';
+}
+
 function getGreetingKeys(): { cn: string; en: string } {
-  const hour = new Date().getHours();
-  if (hour >= 6 && hour < 12) {
+  const bucket = getTimeOfDayBucket();
+  if (bucket === 'morning') {
     return { cn: 'chronologicalGreetingMorningCn', en: 'chronologicalGreetingMorningEn' };
   }
-  if (hour >= 12 && hour < 18) {
+  if (bucket === 'afternoon') {
     return { cn: 'chronologicalGreetingAfternoonCn', en: 'chronologicalGreetingAfternoonEn' };
   }
-  if (hour >= 18 && hour < 24) {
+  if (bucket === 'night') {
     return { cn: 'chronologicalGreetingNightCn', en: 'chronologicalGreetingNightEn' };
   }
   return { cn: 'chronologicalGreetingLateNightCn', en: 'chronologicalGreetingLateNightEn' };
 }
 
 /**
- * ChronologicalGreetings — time-aware BIS write-page bilingual greeting.
+ * ChronologicalGreetings — time-aware BIS write-page greeting, in the current language.
  * Switches copy based on the hour of day, matching the original prototype.
  */
 export function ChronologicalGreetings() {
   const { t, lang } = useTranslation();
   const keys = getGreetingKeys();
-  const cn = t(keys.cn);
-  const en = t(keys.en);
   const isEnglish = lang === 'en';
-  const primary = isEnglish ? en : cn;
-  const secondary = isEnglish ? cn : en;
 
   return (
     <div className="home-greeting relative text-center px-8 max-[640px]:px-4">
@@ -37,25 +43,13 @@ export function ChronologicalGreetings() {
         }}
       />
       <p
-        data-testid="chronological-greeting-primary"
+        data-testid="chronological-greeting"
         className={`li-page-title relative ${isEnglish ? 'home-greeting-title--en' : ''}`}
         style={{
           fontFamily: 'var(--font-narrative)',
         }}
       >
-        {primary}
-      </p>
-      <p
-        data-testid="chronological-greeting-secondary"
-        className={`li-page-subtitle li-page-subtitle--code relative home-greeting-subtitle ${
-          isEnglish ? '' : 'uppercase'
-        }`}
-        style={{
-          fontFamily: isEnglish ? 'var(--font-narrative)' : 'var(--font-order)',
-          opacity: 0.62,
-        }}
-      >
-        {secondary}
+        {t(isEnglish ? keys.en : keys.cn)}
       </p>
     </div>
   );

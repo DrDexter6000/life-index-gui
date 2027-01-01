@@ -41,13 +41,9 @@ vi.mock('@/app/routes/HostAgentGuide', () => ({
   __esModule: true,
   default: () => <div>HostAgentGuide</div>,
 }));
-vi.mock('@/app/routes/EntityGraph', () => ({
+vi.mock('@/app/routes/EntityGraphPlaceholder', () => ({
   __esModule: true,
-  default: () => <div data-testid="entity-graph-route">EntityGraph</div>,
-}));
-vi.mock('@/app/routes/EntityProfile', () => ({
-  __esModule: true,
-  default: () => <div data-testid="entity-profile-route">EntityProfile</div>,
+  default: () => <div data-testid="entity-graph-route">EntityGraphPlaceholder</div>,
 }));
 vi.mock('@/app/routes/IndexDiagnostics', () => ({
   __esModule: true,
@@ -56,10 +52,6 @@ vi.mock('@/app/routes/IndexDiagnostics', () => ({
 vi.mock('@/app/routes/IndexTreeDiagnostics', () => ({
   __esModule: true,
   default: () => <div>IndexTreeDiagnostics</div>,
-}));
-vi.mock('@/app/routes/ImportWorkflow', () => ({
-  __esModule: true,
-  default: () => <div>ImportWorkflow</div>,
 }));
 vi.mock('@/app/routes/PublicLinkExchange', () => ({
   __esModule: true,
@@ -92,16 +84,14 @@ describe('/entities legacy redirect', () => {
       { timeout: 5_000 },
     );
   });
+});
 
-  it('keeps /entities/:entityId available for entity profiles', async () => {
-    renderAppAt('/entities/actor-alice');
-
-    await waitFor(
-      () => {
-        expect(screen.getByTestId('entity-profile-route')).toBeInTheDocument();
-      },
-      { timeout: 5_000 },
-    );
+describe('a mistyped address', () => {
+  it('says so under the usual navigation, with a way back', async () => {
+    renderAppAt('/no-such-page');
+    expect(await screen.findByTestId('not-found')).toHaveTextContent('没有这个页面');
+    expect(screen.getByRole('link', { name: '回到首页' })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('navigation')).toBeInTheDocument();
   });
 });
 
@@ -122,7 +112,7 @@ describe('data-router route inventory', () => {
     const paths = children.map((route) => route.path).filter(Boolean);
     expect(paths).toEqual(expect.arrayContaining([
       '/', '/home', '/recall', '/archives', '/maintenance', '/entities',
-      '/entities/:entityId', '/journal/*', '/import', '/onboarding', '/link',
+      '/journal/*', '/onboarding', '/link',
     ]));
 
     const maintenance = children.find((route) => route.path === '/maintenance');

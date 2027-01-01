@@ -23,10 +23,18 @@ const TIER_KEYS = {
   extended: 'extendedLoading',
 } as const;
 
+const TRACK_SIZE_CLASS: Record<'sm' | 'md' | 'lg', string> = {
+  sm: 'li-loom-track--sm',
+  md: 'li-loom-track--md',
+  lg: 'li-loom-track--lg',
+};
+
 /**
- * CelestialLoader - Loading animation with star/glow spinner
- * Rendered with CSS @keyframes for GPU-composited smoothness.
- * Eliminates Framer Motion runtime overhead during loading states.
+ * CelestialLoader — L2 Luminous Loom Thread global async loader.
+ *
+ * Sister primitive of the M1 Star-Loom Beam Track: a fine horizontal rail with
+ * a warm-gold-to-cyan shuttle sliding via pure compositor `transform` (0 Paint/s,
+ * reduced-motion static calm fallback). Shared across all unstructured async waits.
  */
 export function CelestialLoader({ size = 'md', text, tieredText = false }: CelestialLoaderProps) {
   const { t } = useTranslation();
@@ -51,82 +59,23 @@ export function CelestialLoader({ size = 'md', text, tieredText = false }: Celes
 
   const displayText = text ?? (tieredText ? t(TIER_KEYS[tier]) : undefined);
 
-  const sizeMap = {
-    sm: { container: 40, orbit: 32, core: 8 },
-    md: { container: 64, orbit: 48, core: 12 },
-    lg: { container: 96, orbit: 72, core: 16 },
-  };
-
-  const { container, orbit, core } = sizeMap[size];
-
-  // Particle trajectories: 3 particles at 120° intervals
-  const particles = [
-    { tx: (container / 2 - 4), ty: 0, delay: '0s' },
-    { tx: -(container / 2 - 4) * 0.5, ty: (container / 2 - 4) * 0.866, delay: '0.6s' },
-    { tx: -(container / 2 - 4) * 0.5, ty: -(container / 2 - 4) * 0.866, delay: '1.2s' },
-  ];
-
   return (
-    <div className="flex flex-col items-center justify-center gap-4">
-      <div className="relative" style={{ width: container, height: container }}>
-        {/* Outer orbit ring */}
-        <div
-          className="absolute inset-0 rounded-full animate-celestial-outer-spin"
-          style={{
-            border: '1px solid var(--color-gold-20)',
-            borderTopColor: 'var(--color-gold)',
-          }}
-        />
-
-        {/* Inner orbit ring */}
-        <div
-          className="absolute rounded-full animate-celestial-inner-spin"
-          style={{
-            width: orbit,
-            height: orbit,
-            top: (container - orbit) / 2,
-            left: (container - orbit) / 2,
-            border: '1px solid var(--color-cyan-20)',
-            borderBottomColor: 'var(--color-cyan)',
-          }}
-        />
-
-        {/* Glowing core */}
-        <div
-          className="absolute rounded-full animate-celestial-core-breathe"
-          style={{
-            width: core,
-            height: core,
-            top: (container - core) / 2,
-            left: (container - core) / 2,
-            background: 'var(--color-gold)',
-            boxShadow: `
-              0 0 ${core}px var(--color-gold-40),
-              0 0 ${core * 2}px var(--color-gold-20),
-              0 0 ${core * 3}px var(--color-gold-10)
-            `,
-          }}
-        />
-
-        {/* Star particles */}
-        {particles.map((p, i) => (
-          <div
-            key={`particle-${i}`}
-            className="absolute w-1 h-1 rounded-full bg-[var(--color-gold)] animate-celestial-particle"
-            style={{
-              top: '50%',
-              left: '50%',
-              '--particle-tx': `${p.tx}px`,
-              '--particle-ty': `${p.ty}px`,
-              animationDelay: p.delay,
-            } as React.CSSProperties}
-          />
-        ))}
+    <div
+      className="li-loom-loader flex flex-col items-center justify-center gap-3.5"
+      data-testid="celestial-loader"
+      data-loader-size={size}
+    >
+      <div className="li-loom-rails" aria-hidden="true">
+        <div className={`li-loom-track ${TRACK_SIZE_CLASS[size]}`}>
+          <span className="li-loom-shuttle" />
+        </div>
+        <span className="li-loom-echo" />
       </div>
 
       {displayText && (
         <p
-          className="text-sm text-[var(--color-secondary)] font-medium animate-celestial-text-breathe"
+          className="text-xs tracking-[0.08em] text-[var(--color-secondary)]"
+          style={{ fontFamily: 'var(--font-order)' }}
           role="status"
         >
           {displayText}
@@ -137,8 +86,8 @@ export function CelestialLoader({ size = 'md', text, tieredText = false }: Celes
 }
 
 /**
- * PageLoader - Full page loading state with CelestialLoader
- * Uses tiered text escalation by default
+ * PageLoader — Full page loading state using L2 Luminous Loom Thread.
+ * Uses tiered text escalation by default.
  */
 export function PageLoader({ text, tieredText = true }: { text?: string; tieredText?: boolean }) {
   return (
@@ -149,8 +98,7 @@ export function PageLoader({ text, tieredText = true }: { text?: string; tieredT
 }
 
 /**
- * SuspenseFallback - React Suspense fallback component
- * Uses tiered text escalation for better UX during code splitting
+ * SuspenseFallback — React Suspense fallback component.
  */
 export function SuspenseFallback() {
   const { t } = useTranslation();

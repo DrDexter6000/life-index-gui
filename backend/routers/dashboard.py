@@ -5,6 +5,7 @@ the small set of canonical read-only contracts needed by the Panel; it does
 not read user data or retain a dashboard cache.
 """
 
+import asyncio
 from calendar import monthrange
 from datetime import date
 import re
@@ -70,59 +71,58 @@ async def dashboard(
     today_key = today.isoformat()
     warnings: list[dict[str, str]] = []
 
-    journal_count: int | None = None
-    try:
-        handshake = await cli.handshake()
-        journal_count = _extract_canonical_journal_count(handshake)
-        if journal_count is None:
-            warnings.append(
-                _warning(
-                    "health",
-                    "HEALTH_JOURNAL_COUNT_UNAVAILABLE",
-                    "CLI health did not expose a valid canonical journal_count.",
-                )
-            )
-    except Exception:  # per-source failure must not collapse the envelope
-        warnings.append(_exception_warning("health", "HEALTH_UNAVAILABLE"))
+    (
+        (journal_count, health_warning),
+        (month_entry_payload, month_entry_warning),
+        (month_day_payload, month_day_warning),
+        (today_payload, today_warning),
+        (discover_payload, discover_warning),
+    ) = await asyncio.gather(
+        _fetch_handshake(cli),
+        _run_aggregate(
+            cli,
+            since=selected_since,
+            until=selected_until,
+            unit="entry",
+            source="month_entry_count",
+        ),
+        _run_aggregate(
+            cli,
+            since=selected_since,
+            until=selected_until,
+            unit="day",
+            source="month_active_day_count",
+        ),
+        _run_aggregate(
+            cli,
+            since=today_key,
+            until=today_key,
+            unit="entry",
+            source="today_entry_count",
+        ),
+        _run_discover(cli, selected_month),
+    )
+
+    if health_warning is not None:
+        warnings.append(health_warning)
 
     month_entry_count: int | None = None
-    month_entry_payload, warning = await _run_aggregate(
-        cli,
-        since=selected_since,
-        until=selected_until,
-        unit="entry",
-        source="month_entry_count",
-    )
-    if warning is not None:
-        warnings.append(warning)
+    if month_entry_warning is not None:
+        warnings.append(month_entry_warning)
     elif month_entry_payload is not None:
         month_entry_count = _result_count(month_entry_payload)
 
     month_active_day_count: int | None = None
     daily_activity: list[dict[str, int | str]] = []
-    month_day_payload, warning = await _run_aggregate(
-        cli,
-        since=selected_since,
-        until=selected_until,
-        unit="day",
-        source="month_active_day_count",
-    )
-    if warning is not None:
-        warnings.append(warning)
+    if month_day_warning is not None:
+        warnings.append(month_day_warning)
     elif month_day_payload is not None:
         month_active_day_count = _result_count(month_day_payload)
         daily_activity = _daily_activity(month_day_payload)
 
     today_entry_count: int | None = None
-    today_payload, warning = await _run_aggregate(
-        cli,
-        since=today_key,
-        until=today_key,
-        unit="entry",
-        source="today_entry_count",
-    )
-    if warning is not None:
-        warnings.append(warning)
+    if today_warning is not None:
+        warnings.append(today_warning)
     elif today_payload is not None:
         today_entry_count = _result_count(today_payload)
 
@@ -131,9 +131,8 @@ async def dashboard(
         "tags": [],
         "people": [],
     }
-    discover_payload, warning = await _run_discover(cli, selected_month)
-    if warning is not None:
-        warnings.append(warning)
+    if discover_warning is not None:
+        warnings.append(discover_warning)
     elif discover_payload is not None:
         facets = _facet_projection(discover_payload, top_n)
 
@@ -157,6 +156,23 @@ async def dashboard(
         status_code=200,
         content=APIResponse.success(data).model_dump(),
     )
+
+
+async def _fetch_handshake(
+    cli: CLIAdapter,
+) -> tuple[int | None, dict[str, str] | None]:
+    try:
+        handshake = await cli.handshake()
+        journal_count = _extract_canonical_journal_count(handshake)
+        if journal_count is None:
+            return None, _warning(
+                "health",
+                "HEALTH_JOURNAL_COUNT_UNAVAILABLE",
+                "CLI health did not expose a valid canonical journal_count.",
+            )
+        return journal_count, None
+    except Exception:  # per-source failure must not collapse the envelope
+        return None, _exception_warning("health", "HEALTH_UNAVAILABLE")
 
 
 async def _run_aggregate(

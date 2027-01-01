@@ -1,14 +1,36 @@
-import type { JournalMetadata } from '@/stores/journal-draft';
+import type { FilledMetadata, JournalMetadata } from '@/stores/journal-draft';
 
 const DRAFT_STORAGE_PREFIX = 'life-index-gui:journal-draft:';
+const CAPTURE_SNAPSHOT_PREFIX = 'life-index-gui:capture-snapshot:';
 const ATTACHMENT_STORAGE_PREFIX = 'life-index-gui:journal-draft-attachments:';
 const ATTACHMENT_DB_NAME = 'life-index-gui-drafts';
 const ATTACHMENT_DB_VERSION = 1;
 const ATTACHMENT_STORE = 'journalAttachments';
 
+export type CaptureSubmissionState =
+  | 'idle'
+  | 'pending'
+  | 'unknown'
+  | 'partial_attachments';
+
+export interface CaptureSubmissionSnapshot {
+  mode: 'fragment' | 'journal';
+  sourceChannel: 'gui';
+  sourceMessageId: string;
+  expressedAt: string;
+  date: string;
+  state: CaptureSubmissionState;
+  storedEntryId?: string;
+  storedRelPath?: string;
+  unappliedAttachmentsCount?: number;
+  unappliedWarning?: string;
+  updatedAt: string;
+}
+
 export interface PersistedJournalDraft {
   content: string;
   metadata: JournalMetadata;
+  filled?: FilledMetadata | null;
   savedAt: string;
 }
 
@@ -67,6 +89,7 @@ export function readJournalDraft(scope: string): PersistedJournalDraft | null {
     return {
       content: parsed.content,
       metadata: parsed.metadata as JournalMetadata,
+      filled: parsed.filled?.values ? parsed.filled : null,
       savedAt: parsed.savedAt,
     };
   } catch {
@@ -91,6 +114,51 @@ export function writeJournalDraft(
 export function clearJournalDraft(scope: string): void {
   try {
     window.localStorage.removeItem(`${DRAFT_STORAGE_PREFIX}${scope}`);
+  } catch {
+    // Best-effort cache cleanup.
+  }
+}
+
+export function readCaptureSnapshot(scope: string): CaptureSubmissionSnapshot | null {
+  try {
+    const raw = window.localStorage.getItem(`${CAPTURE_SNAPSHOT_PREFIX}${scope}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CaptureSubmissionSnapshot>;
+    if (
+      (parsed.mode !== 'fragment' && parsed.mode !== 'journal')
+      || parsed.sourceChannel !== 'gui'
+      || typeof parsed.sourceMessageId !== 'string'
+      || typeof parsed.expressedAt !== 'string'
+      || typeof parsed.date !== 'string'
+      || typeof parsed.state !== 'string'
+    ) {
+      return null;
+    }
+    return parsed as CaptureSubmissionSnapshot;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCaptureSnapshot(
+  scope: string,
+  snapshot: Omit<CaptureSubmissionSnapshot, 'updatedAt'>,
+): CaptureSubmissionSnapshot {
+  const full: CaptureSubmissionSnapshot = {
+    ...snapshot,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    window.localStorage.setItem(`${CAPTURE_SNAPSHOT_PREFIX}${scope}`, JSON.stringify(full));
+  } catch {
+    // Best-effort persistence under quota pressure.
+  }
+  return full;
+}
+
+export function clearCaptureSnapshot(scope: string): void {
+  try {
+    window.localStorage.removeItem(`${CAPTURE_SNAPSHOT_PREFIX}${scope}`);
   } catch {
     // Best-effort cache cleanup.
   }

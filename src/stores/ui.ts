@@ -9,10 +9,23 @@ export type AppPhase = 'hero' | 'entry' | 'content';
 const LANGUAGE_STORAGE_KEY = 'life-index-lang';
 const LEGACY_LANGUAGE_STORAGE_KEY = 'lang';
 
+/**
+ * Normalize any stored language tag ('zh', 'zh-CN', 'en', 'en-US', ...) to the
+ * binary Lang union. LanguageDetector may persist BCP-47 tags like 'zh-CN';
+ * reading them verbatim broke toggleLang ('zh-CN' !== 'zh' flipped back to zh).
+ */
+function normalizeLang(raw: string | null | undefined): Lang | null {
+  if (!raw) return null;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized.startsWith('en')) return 'en';
+  if (normalized.startsWith('zh')) return 'zh';
+  return null;
+}
+
 function getInitialLang(): Lang {
   return (
-    (localStorage.getItem(LANGUAGE_STORAGE_KEY) as Lang | null)
-    ?? (localStorage.getItem(LEGACY_LANGUAGE_STORAGE_KEY) as Lang | null)
+    normalizeLang(localStorage.getItem(LANGUAGE_STORAGE_KEY))
+    ?? normalizeLang(localStorage.getItem(LEGACY_LANGUAGE_STORAGE_KEY))
     ?? 'zh'
   );
 }
@@ -51,6 +64,8 @@ const initialState: UIState = {
   mobileMenuOpen: false,
   lang: getInitialLang(),
   appPhase: 'content',
+  // Fresh entry / refresh on `/` always presents the full-bright Starweaver cover screen.
+  // Clicking anywhere or navigating directly to `/home` enters write mode.
   homeActivated: false,
 };
 
@@ -95,14 +110,15 @@ const createUIStore = () => create<UIState & UIActions>()(
 
     toggleLang: () =>
       set((state) => {
-        const next = state.lang === 'zh' ? 'en' : 'zh';
+        const next: Lang = state.lang === 'zh' ? 'en' : 'zh';
         state.lang = next;
         i18n.changeLanguage(next);
         localStorage.setItem(LANGUAGE_STORAGE_KEY, next);
       }),
 
-    setLang: (lang) =>
+    setLang: (rawLang) =>
       set((state) => {
+        const lang = normalizeLang(rawLang) ?? 'zh';
         state.lang = lang;
         i18n.changeLanguage(lang);
         localStorage.setItem(LANGUAGE_STORAGE_KEY, lang);

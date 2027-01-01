@@ -30,4 +30,13 @@ i18n
     },
   });
 
+/** Screen readers and hyphenation follow the document language. */
+function syncDocumentLanguage(language: string | undefined) {
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = language?.startsWith('en') ? 'en' : 'zh-CN';
+  }
+}
+syncDocumentLanguage(i18n.resolvedLanguage ?? i18n.language);
+i18n.on('languageChanged', syncDocumentLanguage);
+
 export default i18n;

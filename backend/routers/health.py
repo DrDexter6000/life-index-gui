@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends
 
 from backend.adapter.cli_adapter import CLIAdapter
+from backend.core.presentation import scrub_host_paths
 from backend.models.response import APIResponse
 from backend.version_info import compatibility_version_payload, enrich_handshake_version
 
@@ -16,7 +17,8 @@ def get_cli() -> CLIAdapter:
 @router.get("/health")
 async def health_check(cli: CLIAdapter = Depends(get_cli)) -> APIResponse:
     """Verify FastAPI is running and the stable CLI contract is reachable."""
-    return APIResponse.success(enrich_handshake_version(await cli.handshake()))
+    payload = enrich_handshake_version(await cli.handshake())
+    return APIResponse.success(scrub_host_paths(payload, drop_path_keys=True))
 
 
 @router.get("/version")
@@ -33,4 +35,5 @@ async def health_data_audit(cli: CLIAdapter = Depends(get_cli)) -> APIResponse:
     surface inventory (section 1.2).
     """
     payload = await cli.data_audit()
-    return APIResponse.success(payload)
+    # Keep relative archive locators (``Journals/...``); only remove host prefixes.
+    return APIResponse.success(scrub_host_paths(payload, drop_path_keys=False))

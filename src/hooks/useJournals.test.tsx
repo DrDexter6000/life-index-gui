@@ -1,8 +1,8 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
+import { renderHook, act, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
-import { useCreateJournal, useUpdateJournal } from '@/hooks/useJournals';
+import { useCreateJournal, useJournalSearch, useUpdateJournal } from '@/hooks/useJournals';
 import { journalAPI } from '@/lib/api-client';
 
 function createRetryingWrapper() {
@@ -69,5 +69,23 @@ describe('journal write mutations', () => {
     });
 
     expect(updateSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('journal search paging', () => {
+  it('keeps the rows on screen while "load more" runs, but not across a new query', async () => {
+    const page = { results: [{ id: 'a' }], total: 40 } as never;
+    vi.spyOn(journalAPI, 'search').mockResolvedValueOnce(page).mockReturnValue(new Promise(() => {}));
+    const { result, rerender } = renderHook((params) => useJournalSearch(params), {
+      wrapper: createRetryingWrapper(),
+      initialProps: { query: 'lake', limit: 20 },
+    });
+    await waitFor(() => expect(result.current.data).toBe(page));
+
+    rerender({ query: 'lake', limit: 50 });
+    expect(result.current.data).toBe(page);
+
+    rerender({ query: 'sea', limit: 50 });
+    expect(result.current.data).toBeUndefined();
   });
 });

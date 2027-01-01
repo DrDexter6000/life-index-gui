@@ -16,16 +16,16 @@ vi.mock('@/components/layout/TopNavBar', () => ({
   TopNavBar: () => <div data-testid="top-nav">top nav</div>,
 }));
 
-vi.mock('@/components/layout/VideoBackground', () => ({
-  VideoBackground: () => <div data-testid="video-bg" />,
+vi.mock('@/components/layout/StarLoomBackground', () => ({
+  StarLoomBackground: () => <div data-testid="starloom-bg" />,
 }));
 
 vi.mock('@/components/layout/GlobalOverlay', () => ({
   GlobalOverlay: () => <div data-testid="global-overlay" />,
 }));
 
-vi.mock('@/components/layout/ParticleCanvas', () => ({
-  ParticleCanvas: () => <div data-testid="particle-canvas" />,
+vi.mock('@/components/layout/StarDustLayer', () => ({
+  StarDustLayer: () => <div data-testid="starloom-dust-layer" style={{ zIndex: 2 }} />,
 }));
 
 vi.mock('@/components/celestial/CelestialLoader', () => ({
@@ -43,7 +43,7 @@ describe('Layout', () => {
     useUIStore.getState().setAppPhase('content');
   });
 
-  it('should have a skip-to-content link before VideoBackground', () => {
+  it('should have a skip-to-content link before StarLoomBackground', () => {
     render(
       <MemoryRouter initialEntries={['/recall']}>
         <Suspense fallback={<div data-testid="app-fallback">app fallback</div>}>
@@ -79,7 +79,7 @@ describe('Layout', () => {
     expect(mainElement).toHaveAttribute('id', 'main-content');
   });
 
-  it('keeps routed content above the decorative background stack', () => {
+  it('keeps routed content above the decorative background stack and places star-dust above the black scrim', () => {
     render(
       <MemoryRouter initialEntries={['/recall']}>
         <Suspense fallback={<div data-testid="app-fallback">app fallback</div>}>
@@ -92,7 +92,15 @@ describe('Layout', () => {
       </MemoryRouter>
     );
 
+    const bg = screen.getByTestId('starloom-bg');
+    const overlay = screen.getByTestId('global-overlay');
+    const dust = screen.getByTestId('starloom-dust-layer');
     const mainElement = document.querySelector('main');
+
+    expect(bg.compareDocumentPosition(overlay) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(overlay.compareDocumentPosition(dust) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dust.compareDocumentPosition(mainElement!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dust.style.zIndex).toBe('2');
     expect(mainElement).toHaveClass('z-10');
   });
 
@@ -110,8 +118,35 @@ describe('Layout', () => {
     );
 
     expect(screen.getByTestId('top-nav')).toBeInTheDocument();
-    expect(screen.getByTestId('route-loader')).toBeInTheDocument();
+    const loader = screen.getByTestId('route-loader');
+    expect(loader).toBeInTheDocument();
+    expect(loader).toHaveAttribute('aria-busy', 'true');
+    // Strictly silent route chunk slot: never flashes skeleton bars before the mounted route's own loader.
+    expect(loader.querySelector('.li-skeleton-shimmer')).toBeNull();
     expect(screen.queryByTestId('app-fallback')).not.toBeInTheDocument();
-    expect(screen.getByTestId('video-bg')).toBeInTheDocument();
+    expect(screen.getByTestId('starloom-bg')).toBeInTheDocument();
+  });
+
+  it('recovers a crashed route inside the shell with a localized retry fallback', () => {
+    function CrashedRoute(): React.ReactNode {
+      throw new Error('route render exploded');
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/recall']}>
+        <Suspense fallback={<div data-testid="app-fallback">app fallback</div>}>
+          <Routes>
+            <Route element={<Layout />}>
+              <Route path="/recall" element={<CrashedRoute />} />
+            </Route>
+          </Routes>
+        </Suspense>
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('top-nav')).toBeInTheDocument();
+    expect(screen.getByTestId('route-boundary-fallback')).toBeInTheDocument();
+    expect(screen.getByTestId('route-boundary-title')).toHaveTextContent(/加载遇到问题|Something went wrong loading/i);
+    expect(screen.getByTestId('route-boundary-retry')).toHaveTextContent(/重试|Retry/i);
   });
 });

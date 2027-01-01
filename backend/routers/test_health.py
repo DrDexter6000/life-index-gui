@@ -4,6 +4,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 from fastapi.testclient import TestClient
 
+from backend.core.contracts import SCHEMA_HEALTH
+from backend.features.system import get_cli_runner as get_system_cli_runner
 from backend.main import app
 from backend.routers import health
 
@@ -160,7 +162,264 @@ def test_health_check_cli_unavailable():
     assert payload["data"]["error"]["returncode"] == -1
 
 
-# ── Data-audit diagnostics ───────────────────────────────────────────────
+def test_health_check_scrubs_host_paths_and_path_keys():
+    """GET /api/health redacts host-absolute paths while keeping health fields."""
+    mock_adapter = MagicMock()
+    mock_adapter.handshake = AsyncMock(
+        return_value={
+            "status": "ok",
+            "cli_available": True,
+            "compatible": True,
+            "package_version": "2.1.0",
+            "repo_version": "2.1.0",
+            "health": {
+                "schema_version": "m16.health.v0",
+                "success": True,
+                "data": {
+                    "status": "healthy",
+                    "journal_count": 17,
+                    "data_directory": {
+                        "path": r"D:\Users\owner\Life-Index",
+                        "exists": True,
+                    },
+                    "search_index": {
+                        "path": "/Users/owner/Life-Index/.index",
+                        "status": "ok",
+                    },
+                    "checks": [
+                        {"name": "data_directory", "status": "ok", "journal_count": 17},
+                        {
+                            "name": "search_index",
+                            "status": "ok",
+                            "path": "/Users/owner/Life-Index/.index",
+                            "suggested_command": "life-index index --check --json",
+                        },
+                    ],
+                    "events": [{"type": "entity_profiles_stale", "severity": "info"}],
+                },
+            },
+        }
+    )
+
+    app.dependency_overrides[health.get_cli] = lambda: mock_adapter
+    try:
+        response = client.get("/api/health")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    data = payload["data"]
+    health_section = data["health"]
+    assert data["status"] == "ok"
+    assert health_section["data"]["status"] == "healthy"
+    assert health_section["data"]["journal_count"] == 17
+    assert health_section["data"]["data_directory"] == {"exists": True}
+    assert health_section["data"]["search_index"] == {"status": "ok"}
+    assert health_section["data"]["checks"] == [
+        {"name": "data_directory", "status": "ok", "journal_count": 17},
+        {
+            "name": "search_index",
+            "status": "ok",
+            "suggested_command": "life-index index --check --json",
+        },
+    ]
+    assert health_section["data"]["events"] == [
+        {"type": "entity_profiles_stale", "severity": "info"}
+    ]
+    serialized = response.text
+    assert '"path"' not in serialized
+    for fragment in ("Users", "owner", "Life-Index", ".index"):
+        assert fragment not in serialized
+
+
+def test_system_handshake_scrubs_host_paths_end_to_end():
+    """GET /api/v1/system/handshake never leaks host-absolute CLI health paths."""
+    class _ScrubProbeRunner:
+        health_timeout = 30.0
+
+        async def run_json(self, args, *, timeout=None):
+            assert timeout is None or isinstance(timeout, float)
+            if args == ["version", "--json"]:
+                return {
+                    "package_version": "2.1.0",
+                    "bootstrap_manifest": {"repo_version": "2.1.0"},
+                }
+            if args == ["health", "--json"]:
+                return {
+                    "schema_version": SCHEMA_HEALTH,
+                    "success": True,
+                    "data": {
+                        "status": "healthy",
+                        "journal_count": 9,
+                        "data_directory": {
+                            "path": r"D:\Users\owner\Life-Index",
+                            "exists": True,
+                        },
+                        "search_index": {
+                            "path": "/Users/owner/Life-Index/.index",
+                            "status": "ok",
+                        },
+                        "checks": [
+                            {"name": "data_directory", "status": "ok", "journal_count": 9},
+                            {
+                                "name": "search_index",
+                                "status": "ok",
+                                "path": "/Users/owner/Life-Index/.index",
+                                "suggested_command": "life-index index --check --json",
+                            },
+                        ],
+                        "events": [{"type": "entity_profiles_stale", "severity": "info"}],
+                    },
+                }
+            raise AssertionError(f"unexpected probe: {args}")
+
+    app.dependency_overrides[get_system_cli_runner] = lambda: _ScrubProbeRunner()
+    try:
+        response = client.get("/api/v1/system/handshake")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    data = payload["data"]
+    assert data["status"] == "ok"
+    assert data["health_status"] == "healthy"
+    assert data["health"]["data"]["status"] == "healthy"
+    assert data["health"]["data"]["journal_count"] == 9
+    assert data["health"]["data"]["data_directory"] == {"exists": True}
+    assert data["health"]["data"]["search_index"] == {"status": "ok"}
+    assert data["health"]["data"]["events"] == [
+        {"type": "entity_profiles_stale", "severity": "info"}
+    ]
+    assert data["checks"] == [
+        {"name": "data_directory", "status": "ok", "journal_count": 9},
+        {
+            "name": "search_index",
+            "status": "ok",
+            "suggested_command": "life-index index --check --json",
+        },
+    ]
+    assert data["capabilities"] == {"journal_delete": False}
+    serialized = response.text
+    assert '"path"' not in serialized
+    for fragment in ("Users", "owner", "Life-Index", ".index"):
+        assert fragment not in serialized
+
+
+def test_system_handshake_scrubs_host_paths_of_any_root_end_to_end():
+    """GET /api/v1/system/handshake redacts paths whatever their root, with or without spaces."""
+    class _AnyRootProbeRunner:
+        health_timeout = 30.0
+
+        async def run_json(self, args, *, timeout=None):
+            assert timeout is None or isinstance(timeout, float)
+            if args == ["version", "--json"]:
+                return {
+                    "package_version": "2.1.0",
+                    "bootstrap_manifest": {"repo_version": "2.1.0"},
+                }
+            if args == ["health", "--json"]:
+                return {
+                    "schema_version": SCHEMA_HEALTH,
+                    "success": True,
+                    "data": {
+                        "status": "degraded",
+                        "journal_count": 9,
+                        "data_directory": {"path": "/workspace/life-index", "exists": True},
+                        "search_index": {"path": "/app/data/life-index/.index", "status": "warn"},
+                        "checks": [
+                            {"name": "data_directory", "status": "ok", "journal_count": 9},
+                            {
+                                "name": "search_index",
+                                "status": "warn",
+                                "hint": "Search index missing at C:\\Users\\John Doe\\Life-Index\\.index",
+                            },
+                            {
+                                "name": "archive_link",
+                                "status": "warn",
+                                "detail": "Failed at /users/alice/Life-Index/.index (read/write); see https://example.com/a/b",
+                            },
+                            {
+                                "name": "data_live",
+                                "status": "warn",
+                                "detail": r"data at D:\Sample Workspace\Sandboxes\life-index-engine\data-live failed",
+                            },
+                        ],
+                        "events": [{"type": "entity_profiles_stale", "severity": "info"}],
+                    },
+                }
+            raise AssertionError(f"unexpected probe: {args}")
+
+    app.dependency_overrides[get_system_cli_runner] = lambda: _AnyRootProbeRunner()
+    try:
+        response = client.get("/api/v1/system/handshake")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    data = payload["data"]
+    assert data["status"] == "degraded"
+    assert data["health_status"] == "degraded"
+    assert data["health"]["data"]["data_directory"] == {"exists": True}
+    assert data["health"]["data"]["search_index"] == {"status": "warn"}
+    assert data["checks"][1:] == [
+        {"name": "search_index", "status": "warn", "hint": "Search index missing at <redacted-path>"},
+        {
+            "name": "archive_link",
+            "status": "warn",
+            "detail": "Failed at <redacted-path> (read/write); see https://example.com/a/b",
+        },
+        {"name": "data_live", "status": "warn", "detail": "data at <redacted-path> failed"},
+    ]
+    serialized = response.text
+    assert '"path"' not in serialized
+    for fragment in ("workspace", "/app/data", "John", "Doe", "Sample Workspace", "users/alice", "Sandboxes"):
+        assert fragment not in serialized
+    assert "https://example.com/a/b" in serialized
+
+
+def test_system_handshake_scrubs_schema_mismatch_detail_end_to_end():
+    """GET /api/v1/system/handshake never leaks a host path echoed by an invalid health schema field."""
+    class _InvalidSchemaProbeRunner:
+        health_timeout = 30.0
+
+        async def run_json(self, args, *, timeout=None):
+            assert timeout is None or isinstance(timeout, float)
+            if args == ["version", "--json"]:
+                return {
+                    "package_version": "2.1.0",
+                    "bootstrap_manifest": {"repo_version": "2.1.0"},
+                }
+            if args == ["health", "--json"]:
+                return {
+                    "schema_version": r"C:\Users\John Doe\Life-Index\.index",
+                    "data": {"status": "healthy"},
+                }
+            raise AssertionError(f"unexpected probe: {args}")
+
+    app.dependency_overrides[get_system_cli_runner] = lambda: _InvalidSchemaProbeRunner()
+    try:
+        response = client.get("/api/v1/system/handshake")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    data = payload["data"]
+    assert data["status"] == "degraded"
+    assert data["error"]["code"] == "CLI_HEALTH_INVALID"
+    assert data["error"]["detail"] == (
+        f"CLI payload schema_version mismatch: expected {SCHEMA_HEALTH!r}, got '<redacted-path>'"
+    )
+    serialized = response.text
+    for fragment in ("Users", "John", "Doe", "Life-Index", ".index"):
+        assert fragment not in serialized
 
 
 def test_data_audit_returns_cli_payload():
@@ -224,6 +483,111 @@ def test_data_audit_returns_anomalies():
     payload = response.json()
     assert payload["ok"] is True
     assert len(payload["data"]["data"]["anomalies"]) == 2
+
+
+def test_data_audit_scrubs_host_paths_but_keeps_relative_archive_paths():
+    """GET /api/health/data-audit strips host prefixes and keeps Journals/... paths."""
+    mock_adapter = MagicMock()
+    mock_adapter.data_audit = AsyncMock(
+        return_value={
+            "success": True,
+            "schema_version": "m16.health.v0",
+            "data": {
+                "file_count": 3,
+                "data_directory": {"path": r"D:\Users\owner\Life-Index"},
+                "anomalies": [
+                    {"type": "empty_file", "path": "Journals/2026/01/example.md"},
+                    {
+                        "type": "missing_frontmatter",
+                        "path": r"D:\Users\owner\Life-Index\Journals\2026\02\test.md",
+                    },
+                    {
+                        "type": "orphan_attachment",
+                        "path": "/Users/owner/Life-Index/Journals/2026/03/extra.md",
+                    },
+                ],
+            },
+        }
+    )
+
+    app.dependency_overrides[health.get_cli] = lambda: mock_adapter
+    try:
+        response = client.get("/api/health/data-audit")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    audit = payload["data"]["data"]
+    assert audit["file_count"] == 3
+    assert audit["data_directory"]["path"] == "<redacted-path>"
+    assert audit["anomalies"] == [
+        {"type": "empty_file", "path": "Journals/2026/01/example.md"},
+        {"type": "missing_frontmatter", "path": "Journals/2026/02/test.md"},
+        {"type": "orphan_attachment", "path": "Journals/2026/03/extra.md"},
+    ]
+    serialized = response.text
+    for fragment in ("Users", "owner", "Life-Index"):
+        assert fragment not in serialized
+
+
+def test_data_audit_redacts_any_host_path_and_keeps_urls_and_relative_paths():
+    """GET /api/health/data-audit keeps ``path`` keys but redacts any host path, whatever its root."""
+    mock_adapter = MagicMock()
+    mock_adapter.data_audit = AsyncMock(
+        return_value={
+            "success": True,
+            "schema_version": "m16.health.v0",
+            "data": {
+                "file_count": 3,
+                "data_directory": {"path": "/workspace/life-index"},
+                "index": {"path": "/archive/Example/.index/index.db"},
+                "anomalies": [
+                    {"type": "empty_file", "path": "Journals/2026/01/example.md"},
+                    {
+                        "type": "missing_frontmatter",
+                        "path": r"D:\Sample Workspace\Sandboxes\life-index-engine\Journals\2026\02\test.md",
+                    },
+                    {"type": "orphan_attachment", "path": "/app/data/life-index/attachments/2026/03/a.png"},
+                    {
+                        "type": "index_missing",
+                        "path": r"C:\Users\John Doe\Life-Index\.index",
+                        "detail": "Failed at /users/alice/Life-Index/.index (read/write); see https://example.com/a/b",
+                    },
+                ],
+            },
+        }
+    )
+
+    app.dependency_overrides[health.get_cli] = lambda: mock_adapter
+    try:
+        response = client.get("/api/health/data-audit")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    audit = payload["data"]["data"]
+    assert audit["file_count"] == 3
+    assert audit["data_directory"]["path"] == "<redacted-path>"
+    assert audit["index"]["path"] == "<redacted-path>"
+    assert audit["anomalies"] == [
+        {"type": "empty_file", "path": "Journals/2026/01/example.md"},
+        {"type": "missing_frontmatter", "path": "Journals/2026/02/test.md"},
+        {"type": "orphan_attachment", "path": "attachments/2026/03/a.png"},
+        {
+            "type": "index_missing",
+            "path": "<redacted-path>",
+            "detail": "Failed at <redacted-path> (read/write); see https://example.com/a/b",
+        },
+    ]
+    serialized = response.text
+    for fragment in ("workspace", "archive/Example", "John", "Doe", "Sample Workspace", "users/alice", "/app/data"):
+        assert fragment not in serialized
+    assert "https://example.com/a/b" in serialized
+    assert "read/write" in serialized
 
 
 def test_data_audit_graceful_on_cli_failure():

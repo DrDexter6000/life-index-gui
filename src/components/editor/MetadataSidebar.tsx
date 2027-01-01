@@ -1,20 +1,39 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { GlassCard } from '@/components/celestial/GlassCard';
+import { TopicPicker } from '@/components/editor/TopicPicker';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useGeolocation } from '@/hooks/useGeolocation';
+import { DateField } from '@/components/surface/DateField';
 import { useHostAgentHealth, useHostAgentMetadataProposal } from '@/hooks/useHostAgent';
 import { dashboardAPI } from '@/lib/api-client';
+import { useSettled } from '@/hooks/useSettled';
+import { TITLE_MAX_LENGTH } from '@/lib/journal-heading';
 import { AI_PLUS_FEATURE_ENABLES } from '@/lib/health-status';
-import type { JournalMetadata } from '@/stores/journal-draft';
+import { isFilledTextEdited, isStillFilled, type FilledMetadata, type JournalMetadata } from '@/stores/journal-draft';
 
 interface MetadataSidebarProps {
   metadata: JournalMetadata;
   draftContent?: string;
   draftScope?: string;
   onUpdate: (metadata: Partial<JournalMetadata>) => void;
+  /** What a lookup or the AI has filled in so far, and the text the AI read. */
+  filled?: FilledMetadata | null;
+  onFill?: (values: Partial<JournalMetadata>, body?: string) => void;
+  onFillingChange?: (filling: boolean) => void;
+  /** The panel stays mounted while collapsed, so a running fill still lands. */
+  open?: boolean;
+  /** Fill by itself when opened, for entries that are not stored yet. */
+  autoFill?: boolean;
+  /** Raise to fill again from outside the panel. */
+  refillSignal?: number;
   smartCapabilityAvailable?: boolean;
   topicMode?: TopicMode;
   fieldScope?: 'full' | 'import-review';
+  /** Adds a save button at the foot of the panel on phones, where the main one has scrolled away. */
+  onSave?: () => void;
+  saveDisabled?: boolean;
+  isSaving?: boolean;
+  saveLabel?: string;
 }
 
 type ProposalFieldValue = string | string[] | null | undefined;
@@ -52,10 +71,12 @@ type MetadataProposalReview = {
   record: CachedMetadataProposal;
 };
 
+/** Lets typing finish before an open panel reads the text on its own. */
+const AUTO_FILL_SETTLE_MS = 3000;
+
 let metadataProposalSequence = 0;
 let lastConsumedMetadataProposalKey: string | null = null;
 const METADATA_PROPOSAL_CACHE_TTL_MS = 5 * 60 * 1000;
-const TITLE_MAX_LENGTH = 20;
 const metadataProposalCache = new Map<string, CachedMetadataProposal>();
 
 const PROPOSAL_FIELD_TARGETS: Record<string, ProposalTargetField> = {
@@ -91,31 +112,6 @@ const PROPOSAL_FIELD_LABEL_KEYS: Record<ProposalTargetField, string> = {
 
 export type TopicMode = 'multiple' | 'single';
 
-export const TOPICS = [
-  { key: 'work', labelKey: 'topicWork', color: 'var(--color-gold)' },
-  { key: 'learn', labelKey: 'topicLearn', color: 'var(--color-cyan)' },
-  { key: 'health', labelKey: 'topicHealth', color: 'var(--color-coral)' },
-  { key: 'relation', labelKey: 'topicRelation', color: 'var(--color-gold)' },
-  { key: 'think', labelKey: 'topicThink', color: 'var(--color-cyan)' },
-  { key: 'create', labelKey: 'topicCreate', color: 'var(--color-coral)' },
-  { key: 'life', labelKey: 'topicLife', color: 'var(--color-primary)' },
-] as const;
-
-// Canonical topic keys, derived from TOPICS so the seven-key list lives once.
-export type TopicKey = (typeof TOPICS)[number]['key'];
-export const TOPIC_KEYS: readonly TopicKey[] = TOPICS.map((topic) => topic.key);
-
-const TOPIC_KEY_SET: ReadonlySet<string> = new Set(TOPIC_KEYS);
-
-function resolveTopics(raw: string, mode: TopicMode): string[] {
-  const parsed = parseListProposal(raw);
-  if (mode !== 'single') return parsed;
-  // Single mode resolves to at most one accepted key, so a free-text payload
-  // can never carry a hidden multi-topic value.
-  const firstAccepted = parsed.find((item) => TOPIC_KEY_SET.has(item));
-  return firstAccepted ? [firstAccepted] : [];
-}
-
 function parseCoordinates(value: string): { lat: number; lng: number } | null {
   const match = value.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
   if (!match) return null;
@@ -139,9 +135,31 @@ function formatDraftValue(value: NormalizedProposalValue): string {
 
 function parseListProposal(value: string): string[] {
   return value
-    .split(/[,，\n]/)
+    .split(/[,，、\n]/)
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+/** Comma-separated list that keeps the separators and spaces being typed. */
+function ListInput({ id, values, onChange }: {
+  id: string;
+  values: string[];
+  onChange: (values: string[]) => void;
+}) {
+  const [text, setText] = useState('');
+  const typedMatches = JSON.stringify(parseListProposal(text)) === JSON.stringify(values);
+  return (
+    <input
+      id={id}
+      type="text"
+      value={typedMatches ? text : values.join(', ')}
+      onChange={(event) => {
+        setText(event.target.value);
+        onChange(parseListProposal(event.target.value));
+      }}
+      className="li-field-placeholder li-ether-input w-full px-4 py-2 rounded-xl text-[var(--color-primary)] text-sm placeholder:text-[var(--color-secondary)]"
+    />
+  );
 }
 
 function proposalTargetField(fieldName: string): ProposalTargetField | null {
@@ -199,6 +217,23 @@ function proposalValueIsEmpty(value: NormalizedProposalValue): boolean {
 function proposalValueCanAutoFill(target: ProposalTargetField, value: NormalizedProposalValue): boolean {
   if (proposalValueIsEmpty(value)) return false;
   return target !== 'title' || (typeof value === 'string' && value.length <= TITLE_MAX_LENGTH);
+}
+
+function snapshotFieldValues(metadata: JournalMetadata): Record<ProposalTargetField, NormalizedProposalValue> {
+  return Object.fromEntries(
+    PROPOSAL_TARGET_FIELDS.map((target) => [target, metadataFieldValue(metadata, target)]),
+  ) as Record<ProposalTargetField, NormalizedProposalValue>;
+}
+
+/** The entry as the person left it: fields still holding filled-in values count as empty. */
+function withoutFilledValues(metadata: JournalMetadata, filled: FilledMetadata | null | undefined): JournalMetadata {
+  const own = { ...metadata };
+  for (const target of PROPOSAL_TARGET_FIELDS) {
+    if (isStillFilled(metadata, filled, target)) {
+      Object.assign(own, { [target]: Array.isArray(metadata[target]) ? [] : '' });
+    }
+  }
+  return own;
 }
 
 function evaluateMetadataProposal(
@@ -363,18 +398,14 @@ function writeMetadataProposalCache(record: CachedMetadataProposal): void {
   metadataProposalCache.set(metadataProposalCacheKey(record), record);
 }
 
-function readMetadataProposalCache(scope: string, contextIdentity: string, revisionIdentity: string): {
-  record: CachedMetadataProposal | null;
-  contextMatches: boolean;
-} {
+/** Drop the last proposal once its entry is saved or its metadata cleared. */
+export function forgetMetadataProposal(): void {
+  metadataProposalCache.clear();
+}
+
+function readMetadataProposalCache(scope: string): CachedMetadataProposal | null {
   purgeMetadataProposalCache();
-  const records = Array.from(metadataProposalCache.values()).filter((record) => record.scope === scope);
-  if (records.length === 0) return { record: null, contextMatches: false };
-  const record = records[0];
-  return {
-    record,
-    contextMatches: record.contextIdentity === contextIdentity && record.revisionIdentity === revisionIdentity,
-  };
+  return Array.from(metadataProposalCache.values()).find((record) => record.scope === scope) ?? null;
 }
 
 function truncateDiagnostic(value: string): string {
@@ -476,12 +507,23 @@ export function MetadataSidebar({
   draftContent = '',
   draftScope = 'new',
   onUpdate,
+  filled = null,
+  onFill,
+  onFillingChange,
+  open = true,
+  autoFill = false,
+  refillSignal = 0,
   smartCapabilityAvailable = true,
   topicMode = 'multiple',
   fieldScope = 'full',
+  onSave,
+  saveDisabled = false,
+  isSaving = false,
+  saveLabel,
 }: MetadataSidebarProps) {
   const { t, lang } = useTranslation();
   const isImportReviewScope = fieldScope === 'import-review';
+  const fill = onFill ?? onUpdate;
   const fieldScopeRef = useRef(fieldScope);
   const enrichmentScopeGenerationRef = useRef(0);
   const enrichmentMountedRef = useRef(false);
@@ -495,24 +537,45 @@ export function MetadataSidebar({
   const contextIdentity = metadataProposalContextIdentity(metadata, draftContent);
   const revisionIdentity = metadataProposalRevisionIdentity(metadata, draftContent);
   const [proposalReview, setProposalReview] = useState<MetadataProposalReview | null>(() => {
-    const cached = readMetadataProposalCache(draftScope, contextIdentity, revisionIdentity);
-    return cached.record ? { record: cached.record } : null;
+    const record = readMetadataProposalCache(draftScope);
+    return record && { record };
   });
   const [statusDetailOpen, setStatusDetailOpen] = useState(false);
-  const autoEnrichmentStarted = useRef(false);
+
+  useEffect(() => {
+    if (!statusDetailOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setStatusDetailOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [statusDetailOpen]);
+  const autoFillAttempted = useRef(false);
+  const settledContent = useSettled(draftContent, AUTO_FILL_SETTLE_MS);
   const seenProposalKey = useRef<string | null>(null);
   const requestSnapshotById = useRef(new Map<string, {
     scope: string;
     contextIdentity: string;
     revisionIdentity: string;
     baseValues: Record<ProposalTargetField, NormalizedProposalValue>;
+    filled: FilledMetadata | null;
+    body: string;
     requestedAt: number;
   }>());
   const latestLocationRef = useRef(metadata.location ?? '');
+  const latestDateRef = useRef(metadata.date);
+  const latestWeatherRef = useRef(metadata.weather ?? '');
+  const weatherEditVersionRef = useRef(0);
   const geolocation = useGeolocation();
 
-  const { data: hostAgentHealth } = useHostAgentHealth(!isImportReviewScope);
-  const metadataProposal = useHostAgentMetadataProposal();
+  useLayoutEffect(() => {
+    latestLocationRef.current = metadata.location ?? '';
+    latestDateRef.current = metadata.date;
+    latestWeatherRef.current = metadata.weather ?? '';
+  }, [metadata.location, metadata.date, metadata.weather]);
 
   useLayoutEffect(() => {
     if (fieldScopeRef.current !== fieldScope) {
@@ -532,6 +595,9 @@ export function MetadataSidebar({
       enrichmentScopeGenerationRef.current === generation,
     [],
   );
+
+  const { data: hostAgentHealth, isPending: hostAgentAnswerPending } = useHostAgentHealth(!isImportReviewScope);
+  const metadataProposal = useHostAgentMetadataProposal();
 
   const smartMetadataEnabled =
     !isImportReviewScope &&
@@ -566,16 +632,23 @@ export function MetadataSidebar({
       ? metadataTimingSummary((metadataIssueEnvelope.diagnostics as Record<string, unknown>).timings)
       : null;
 
-  const proposalContextStale = Boolean(
-    proposalReview
-    && (!proposalReview.record.responseWasFresh
-      || metadataProposalExpired(proposalReview.record)
-      || proposalReview.record.scope !== draftScope
-      || proposalReview.record.contextIdentity !== contextIdentity
-      || proposalReview.record.revisionIdentity !== revisionIdentity),
-  );
+  const bodyEdited = filled?.body != null
+    ? isFilledTextEdited(filled, draftContent)
+    : Boolean(
+      proposalReview
+      && (!proposalReview.record.responseWasFresh
+        || proposalReview.record.scope !== draftScope
+        || proposalReview.record.contextIdentity !== contextIdentity
+        || proposalReview.record.revisionIdentity !== revisionIdentity),
+    );
+  const proposalContextStale = Boolean(proposalReview) && bodyEdited;
+  // Only what was proposed and is still empty. A field the text says nothing
+  // about is not a gap, and listing it made a finished fill look like a failure.
   const unfilledProposalTargets = proposalReview && !proposalContextStale
-    ? PROPOSAL_TARGET_FIELDS.filter((target) => proposalValueIsEmpty(metadataFieldValue(metadata, target)))
+    ? PROPOSAL_TARGET_FIELDS.filter((target) => (
+      proposalValueIsEmpty(metadataFieldValue(metadata, target))
+      && !proposalValueIsEmpty(normalizeProposalFieldValue(target, proposalReview.record.fields[target]?.value))
+    ))
     : [];
   const appliedProposalCount = proposalReview && !proposalContextStale
     ? proposalReview.record.appliedTargets.length
@@ -583,13 +656,15 @@ export function MetadataSidebar({
   const metadataAgentStatus: MetadataAgentStatus = metadataProposal.isPending
     ? 'extracting'
     : metadataAgentIssueStatus
-      ?? (proposalReview
-        ? proposalContextStale
-          ? 'stale'
-          : appliedProposalCount > 0
+      ?? (bodyEdited && smartMetadataReady
+        ? 'stale'
+        : proposalReview
+          ? appliedProposalCount > 0
             ? unfilledProposalTargets.length > 0 ? 'partial' : 'filled'
             : 'reviewed'
-        : smartMetadataReady ? 'ready' : 'offline');
+          : filled?.body != null
+            ? 'filled'
+            : smartMetadataReady ? 'ready' : 'offline');
 
   const metadataStatusCopyKey = {
     ready: 'metadataAgentStatusReady',
@@ -609,7 +684,7 @@ export function MetadataSidebar({
     filled: 'check',
     partial: 'pending_actions',
     reviewed: 'done_all',
-    stale: 'history_toggle_off',
+    stale: 'refresh',
     failed: 'warning',
     timeout: 'timer_off',
     offline: 'power_off',
@@ -624,13 +699,13 @@ export function MetadataSidebar({
       : 'metadataAgentDetailFailure';
 
   useEffect(() => {
-    const cached = readMetadataProposalCache(draftScope, contextIdentity, revisionIdentity);
+    const record = readMetadataProposalCache(draftScope);
     setProposalReview((current) => {
-      if (cached.record) {
-        if (current?.record.requestId === cached.record.requestId && current.record.savedAt === cached.record.savedAt) {
+      if (record) {
+        if (current?.record.requestId === record.requestId && current.record.savedAt === record.savedAt) {
           return current;
         }
-        return { record: cached.record };
+        return { record };
       }
       if (current && current.record.scope === draftScope) return current;
       return null;
@@ -640,12 +715,7 @@ export function MetadataSidebar({
   const handleRequestProposal = useCallback(() => {
     if (!smartMetadataReady || metadataProposal.isPending) return;
     setStatusDetailOpen(false);
-    const cached = readMetadataProposalCache(draftScope, contextIdentity, revisionIdentity);
-    if (cached.record && cached.contextMatches) {
-      setProposalReview({ record: cached.record });
-      return;
-    }
-
+    const ownMetadata = withoutFilledValues(metadata, filled);
     const requestId = createMetadataProposalRequestId();
     setActiveProposalRequestId(requestId);
     seenProposalKey.current = null;
@@ -655,27 +725,54 @@ export function MetadataSidebar({
       scope: draftScope,
       contextIdentity,
       revisionIdentity,
-      baseValues: {
-        title: metadataFieldValue(metadata, 'title'),
-        abstract: metadataFieldValue(metadata, 'abstract'),
-        project: metadataFieldValue(metadata, 'project'),
-        topics: metadataFieldValue(metadata, 'topics'),
-        moods: metadataFieldValue(metadata, 'moods'),
-        people: metadataFieldValue(metadata, 'people'),
-        tags: metadataFieldValue(metadata, 'tags'),
-        links: metadataFieldValue(metadata, 'links'),
-      },
+      baseValues: snapshotFieldValues(ownMetadata),
+      filled,
+      body: draftContent,
       requestedAt: Date.now(),
     });
     metadataProposal.mutate({
       request_id: requestId,
-      draft: metadataProposalDraft(metadata, draftContent),
+      draft: metadataProposalDraft(ownMetadata, draftContent),
       policy: { preserve_user_fields: true },
     });
-  }, [contextIdentity, draftContent, draftScope, metadata, metadataProposal, revisionIdentity, smartMetadataReady]);
+  }, [contextIdentity, draftContent, draftScope, filled, metadata, metadataProposal, revisionIdentity, smartMetadataReady]);
+
+  // Opening the panel is the request to fill it. Text written after opening is
+  // read once it has settled; later edits only suggest filling again.
+  useEffect(() => {
+    if (!draftContent.trim()) setProposalReview(null);
+    if (!open || !draftContent.trim()) {
+      autoFillAttempted.current = false;
+      return;
+    }
+    if (!autoFill || autoFillAttempted.current || filled?.body != null) return;
+    if (!metadataAgentCanRequest || settledContent !== draftContent) return;
+    autoFillAttempted.current = true;
+    handleRequestProposal();
+  }, [autoFill, draftContent, filled, handleRequestProposal, metadataAgentCanRequest, open, settledContent]);
+
+  // A refill click counts only while the host could still take it. Once the
+  // host has answered and cannot (offline, or a fill already running), the
+  // click expires: it must not wait and send text written after the click
+  // once the host comes back. Only the host's first answer is waited for, so
+  // a click that opens the panel on a fresh page is not dropped.
+  const refillHandled = useRef(0);
+  useEffect(() => {
+    if (refillHandled.current === refillSignal || hostAgentAnswerPending) return;
+    refillHandled.current = refillSignal;
+    if (metadataAgentCanRequest) handleRequestProposal();
+  }, [handleRequestProposal, hostAgentAnswerPending, metadataAgentCanRequest, refillSignal]);
+
+  useEffect(() => {
+    onFillingChange?.(metadataProposal.isPending);
+  }, [metadataProposal.isPending, onFillingChange]);
 
   const handleStatusCapsuleClick = useCallback(() => {
     if (metadataProposal.isPending) return;
+    if (metadataAgentStatus === 'stale') {
+      handleRequestProposal();
+      return;
+    }
     if (metadataAgentHasDetails) {
       setStatusDetailOpen((isOpen) => !isOpen);
       return;
@@ -683,45 +780,63 @@ export function MetadataSidebar({
     if (metadataAgentCanRequest) {
       handleRequestProposal();
     }
-  }, [handleRequestProposal, metadataAgentCanRequest, metadataAgentHasDetails, metadataProposal.isPending]);
+  }, [handleRequestProposal, metadataAgentCanRequest, metadataAgentHasDetails, metadataAgentStatus, metadataProposal.isPending]);
 
   const handleCopyMetadataDetails = useCallback(() => {
     if (!metadataAgentDetailReason) return;
     void navigator.clipboard?.writeText(metadataAgentDetailReason);
   }, [metadataAgentDetailReason]);
 
+  // The only way a weather lookup starts: the weather button, or the city
+  // detection that the detect button asks for.
   const queryWeatherForLocation = useCallback(async (
     locationOverride?: string,
-    scopeGeneration = enrichmentScopeGenerationRef.current,
+    options?: { scopeGeneration?: number },
   ) => {
+    const scopeGeneration = options?.scopeGeneration ?? enrichmentScopeGenerationRef.current;
     if (!isEnrichmentScopeCurrent(scopeGeneration)) return;
     const targetLocation = (locationOverride ?? latestLocationRef.current).trim();
+    const targetDate = metadata.date;
     if (!targetLocation) return;
 
     setIsResolvingWeather(true);
     setWeatherStatus(t('weatherResolving'));
 
+    // A manual weather edit (including typing then clearing) during the flight
+    // outranks the pending lookup: compare both edit version and value.
+    const weatherAtStart = latestWeatherRef.current;
+    const weatherVersionAtStart = weatherEditVersionRef.current;
+
     try {
-      const weather = await dashboardAPI.getWeather(targetLocation, metadata.date);
+      const weather = await dashboardAPI.getWeather(targetLocation, targetDate, lang);
       if (!isEnrichmentScopeCurrent(scopeGeneration)) return;
+      if (latestLocationRef.current.trim() !== targetLocation || latestDateRef.current !== targetDate) {
+        setWeatherStatus(null);
+        return;
+      }
+      if (
+        weatherEditVersionRef.current !== weatherVersionAtStart
+        || latestWeatherRef.current !== weatherAtStart
+      ) {
+        // The person edited or cleared weather while we waited — keep their choice.
+        setWeatherStatus(null);
+        return;
+      }
       if (weather.trim()) {
-        onUpdate({ weather });
+        fill({ weather });
         setWeatherStatus(t('weatherReady'));
       } else {
         setWeatherStatus(t('weatherUnavailable'));
       }
-    } catch (error) {
+    } catch {
       if (!isEnrichmentScopeCurrent(scopeGeneration)) return;
-      if (import.meta.env.DEV) {
-        console.warn('Weather enrichment failed:', error);
-      }
       setWeatherStatus(t('weatherUnavailable'));
     } finally {
       if (isEnrichmentScopeCurrent(scopeGeneration)) {
         setIsResolvingWeather(false);
       }
     }
-  }, [isEnrichmentScopeCurrent, metadata.date, onUpdate, t]);
+  }, [isEnrichmentScopeCurrent, lang, metadata.date, fill, t]);
 
   const detectLocationAndWeather = useCallback(async () => {
     const scopeGeneration = enrichmentScopeGenerationRef.current;
@@ -730,57 +845,55 @@ export function MetadataSidebar({
     setLocationStatus(t('locationResolving'));
 
     try {
-      const detected = await geolocation.detect();
+      let resolvedCity = '';
+      const coordsString = await geolocation.detect();
       if (!isEnrichmentScopeCurrent(scopeGeneration)) return;
-      if (!detected) {
-        setLocationStatus(t('locationAutoHint'));
-        return;
+
+      if (coordsString) {
+        const parsed = parseCoordinates(coordsString);
+        if (parsed) {
+          try {
+            resolvedCity = (await dashboardAPI.getGeocode(parsed.lat, parsed.lng)).trim();
+          } catch {
+            resolvedCity = '';
+          }
+        }
       }
 
-      const coordinates = parseCoordinates(detected);
-      const location = coordinates
-        ? await dashboardAPI.getGeocode(coordinates.lat, coordinates.lng)
-        : detected;
+      if (!resolvedCity && isEnrichmentScopeCurrent(scopeGeneration)) {
+        try {
+          resolvedCity = (await dashboardAPI.getIpGeocode()).trim();
+        } catch {
+          resolvedCity = '';
+        }
+      }
+
       if (!isEnrichmentScopeCurrent(scopeGeneration)) return;
 
-      if (location.trim()) {
-        onUpdate({ location });
+      if (resolvedCity) {
+        fill({ location: resolvedCity });
+        latestLocationRef.current = resolvedCity;
         setLocationStatus(t('locationReady'));
-        await queryWeatherForLocation(location, scopeGeneration);
+        await queryWeatherForLocation(resolvedCity, { scopeGeneration });
+      } else {
+        setLocationStatus(t('locationPermissionUnavailable'));
       }
-    } catch (error) {
+    } catch {
       if (!isEnrichmentScopeCurrent(scopeGeneration)) return;
-      if (import.meta.env.DEV) {
-        console.warn('Location enrichment failed:', error);
-      }
-      setLocationStatus(t('locationAutoHint'));
+      setLocationStatus(t('locationPermissionUnavailable'));
     } finally {
       if (isEnrichmentScopeCurrent(scopeGeneration)) {
         setIsResolvingLocation(false);
       }
     }
-  }, [geolocation, isEnrichmentScopeCurrent, onUpdate, queryWeatherForLocation, t]);
+  }, [geolocation, isEnrichmentScopeCurrent, fill, queryWeatherForLocation, t]);
 
-  useEffect(() => {
-    if (!isImportReviewScope) return;
-    setIsResolvingLocation(false);
-    setIsResolvingWeather(false);
-    setLocationStatus(null);
-    setWeatherStatus(null);
-  }, [isImportReviewScope]);
-
-  useEffect(() => {
-    if (isImportReviewScope) return;
-    if (autoEnrichmentStarted.current) return;
-    if (metadata.location?.trim()) return;
-
-    autoEnrichmentStarted.current = true;
-    void detectLocationAndWeather();
-  }, [detectLocationAndWeather, isImportReviewScope, metadata.location]);
-
-  useEffect(() => {
-    latestLocationRef.current = metadata.location ?? '';
-  }, [metadata.location]);
+  // Weather belongs to a place and a day: looked-up weather goes when either
+  // changes. Weather the person typed is left alone, and nothing is looked up
+  // here — the person asks for new weather with the weather button.
+  const updatePlaceOrDate = (patch: Partial<JournalMetadata>) => {
+    onUpdate(isStillFilled(metadata, filled, 'weather') ? { ...patch, weather: '' } : patch);
+  };
 
   useEffect(() => {
     if (isImportReviewScope) return;
@@ -798,28 +911,32 @@ export function MetadataSidebar({
     const requestedAt = Date.now();
     const requestSnapshot = proposalRequestId ? requestSnapshotById.current.get(proposalRequestId) : undefined;
     if (proposalRequestId) requestSnapshotById.current.delete(proposalRequestId);
-    const baseValues = requestSnapshot?.baseValues ?? {
-      title: metadataFieldValue(metadata, 'title'),
-      abstract: metadataFieldValue(metadata, 'abstract'),
-      project: metadataFieldValue(metadata, 'project'),
-      topics: metadataFieldValue(metadata, 'topics'),
-      moods: metadataFieldValue(metadata, 'moods'),
-      people: metadataFieldValue(metadata, 'people'),
-      tags: metadataFieldValue(metadata, 'tags'),
-      links: metadataFieldValue(metadata, 'links'),
-    };
+    const baseValues = requestSnapshot?.baseValues ?? snapshotFieldValues(metadata);
+    const filledBefore = requestSnapshot?.filled ?? null;
     const recordScope = requestSnapshot?.scope ?? draftScope;
     const recordContextIdentity = requestSnapshot?.contextIdentity ?? contextIdentity;
     const recordRevisionIdentity = requestSnapshot?.revisionIdentity ?? revisionIdentity;
     const recordRequestedAt = requestSnapshot?.requestedAt ?? requestedAt;
-    const requestContextIsFresh = recordScope === draftScope
-      && recordContextIdentity === contextIdentity
-      && recordRevisionIdentity === revisionIdentity
+    // Text edited while the AI was reading still gets the result; the panel then
+    // suggests filling again instead of throwing the wait away.
+    const canApply = recordScope === draftScope
+      && Boolean(draftContent.trim())
       && requestedAt >= recordRequestedAt
       && requestedAt - recordRequestedAt <= METADATA_PROPOSAL_CACHE_TTL_MS;
-    const evaluation = evaluateMetadataProposal(fields, baseValues, metadata);
-    const patch = requestContextIsFresh ? evaluation.patch : {};
-    const appliedTargets = requestContextIsFresh
+    const requestContextIsFresh = canApply
+      && recordContextIdentity === contextIdentity
+      && recordRevisionIdentity === revisionIdentity;
+    const evaluation = evaluateMetadataProposal(fields, baseValues, withoutFilledValues(metadata, filledBefore));
+    const patch: Partial<JournalMetadata> = canApply ? evaluation.patch : {};
+    if (canApply) {
+      // Something the earlier text supported and the new text does not.
+      for (const target of PROPOSAL_TARGET_FIELDS) {
+        if (evaluation.outcomes[target] !== 'not-filled' || !isStillFilled(metadata, filledBefore, target)) continue;
+        if (!proposalValueIsEmpty(normalizeProposalFieldValue(target, fields[target]?.value))) continue;
+        Object.assign(patch, { [target]: Array.isArray(metadata[target]) ? [] : '' });
+      }
+    }
+    const appliedTargets = canApply
       ? PROPOSAL_TARGET_FIELDS.filter((target) => evaluation.outcomes[target] === 'filled')
       : [];
     const record: CachedMetadataProposal = {
@@ -840,10 +957,13 @@ export function MetadataSidebar({
     lastConsumedMetadataProposalKey = proposalKey;
     writeMetadataProposalCache(record);
     setProposalReview({ record });
-    if (Object.keys(patch).length > 0) {
+    // An empty result is reported too: this text has been read.
+    if (canApply && onFill) {
+      onFill(patch, requestSnapshot?.body ?? draftContent);
+    } else if (Object.keys(patch).length > 0) {
       onUpdate(patch);
     }
-  }, [activeProposalRequestId, contextIdentity, draftScope, isImportReviewScope, metadata, metadataProposal.data, onUpdate, revisionIdentity]);
+  }, [activeProposalRequestId, contextIdentity, draftContent, draftScope, isImportReviewScope, metadata, metadataProposal.data, onFill, onUpdate, revisionIdentity]);
 
   const toggleTopic = (topic: string) => {
     const currentTopics = metadata.topics || [];
@@ -865,12 +985,10 @@ export function MetadataSidebar({
   };
 
   const addMood = () => {
-    if (newMood.trim() && !metadata.moods?.includes(newMood.trim())) {
-      onUpdate({
-        moods: [...(metadata.moods || []), newMood.trim()],
-      });
-      setNewMood('');
-    }
+    const moods = metadata.moods || [];
+    const added = parseListProposal(newMood).filter((mood) => !moods.includes(mood));
+    if (added.length > 0) onUpdate({ moods: [...moods, ...added] });
+    setNewMood('');
   };
 
   const removeMood = (mood: string) => {
@@ -880,12 +998,10 @@ export function MetadataSidebar({
   };
 
   const addPerson = () => {
-    if (newPerson.trim() && !metadata.people?.includes(newPerson.trim())) {
-      onUpdate({
-        people: [...(metadata.people || []), newPerson.trim()],
-      });
-      setNewPerson('');
-    }
+    const people = metadata.people || [];
+    const added = parseListProposal(newPerson).filter((person) => !people.includes(person));
+    if (added.length > 0) onUpdate({ people: [...people, ...added] });
+    setNewPerson('');
   };
 
   const removePerson = (person: string) => {
@@ -894,33 +1010,13 @@ export function MetadataSidebar({
     });
   };
 
-  const handleLocationChange = (value: string) => {
-    latestLocationRef.current = value;
-    onUpdate({ location: value });
-  };
-
-  const handleListChange = (
-    key: 'topics' | 'moods' | 'people' | 'tags' | 'links',
-    value: string,
-  ) => {
-    if (key === 'topics') {
-      onUpdate({ topics: resolveTopics(value, topicMode) });
-      return;
-    }
-    onUpdate({ [key]: parseListProposal(value) });
-  };
-
-  const locationHelperText = geolocation.error
-    ? t('locationPermissionUnavailable')
-    : locationStatus ?? t('locationAutoHint');
-  const weatherHelperText = weatherStatus ?? t('weatherAutoHint');
   const unfilledProposalFields = unfilledProposalTargets
     .map((target) => t(PROPOSAL_FIELD_LABEL_KEYS[target]))
     .join(lang === 'zh' ? '、' : ', ');
 
   return (
     <GlassCard className="p-6 no-hover" hoverable={false} glowEffect={false}>
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div className={`${isImportReviewScope ? 'mb-5' : 'mb-2'} flex flex-wrap items-center justify-between gap-3`}>
         <h3 className="text-base font-semibold text-[var(--color-primary)]">
           {t('metadata')}
         </h3>
@@ -1104,13 +1200,18 @@ export function MetadataSidebar({
         )}
       </div>
 
-      {!isImportReviewScope && unfilledProposalFields && (
-        <p
-          data-testid="metadata-agent-unfilled-summary"
-          role="status"
-          className="mb-5 text-right text-xs text-[var(--color-muted)]"
-        >
-          {t('metadataAgentUnfilledSummary', { fields: unfilledProposalFields })}
+      {/* One line, always there, so the fields below never jump. */}
+      {!isImportReviewScope && (
+        <p data-testid="metadata-agent-note" role="status" className="mb-3 min-h-4 text-right text-xs text-[var(--color-cyan)]/85">
+          {metadataAgentStatus === 'extracting' ? (
+            <span key="extracting" className="animate-fade-in">{t('metadataAgentExtractingHint')}</span>
+          ) : metadataAgentStatus === 'stale' ? (
+            <span key="stale" className="animate-fade-in">{t('metadataAgentStaleHint')}</span>
+          ) : unfilledProposalFields ? (
+            <span key="unfilled" data-testid="metadata-agent-unfilled-summary" className="animate-fade-in">
+              {t('metadataAgentUnfilledSummary', { fields: unfilledProposalFields })}
+            </span>
+          ) : null}
         </p>
       )}
 
@@ -1127,11 +1228,11 @@ export function MetadataSidebar({
             maxLength={TITLE_MAX_LENGTH}
             aria-describedby="metadata-title-limit"
             data-editor-title
-            className="li-field-placeholder w-full px-4 py-2.5 bg-[var(--color-ether-surface-ghost)] border border-white/[0.06] rounded-xl text-[var(--color-primary)] text-sm focus:outline-none focus:border-[var(--color-gold)]/50 hover:border-[var(--color-gold)]/30 transition-colors placeholder:text-[var(--color-secondary)]"
+            className="li-field-placeholder li-ether-input w-full px-4 py-2.5 rounded-xl text-[var(--color-primary)] text-sm placeholder:text-[var(--color-secondary)]"
           />
           <p
             id="metadata-title-limit"
-            className="mt-1.5 text-right text-[var(--text-caption)] text-[var(--color-muted)]"
+            className="mt-1.5 text-right text-[var(--text-caption)] text-[var(--color-muted)] opacity-70"
           >
             {t('titleCharacterLimit', {
               current: (metadata.title || '').length,
@@ -1151,7 +1252,7 @@ export function MetadataSidebar({
               value={metadata.abstract || ''}
               onChange={(e) => onUpdate({ abstract: e.target.value })}
               rows={3}
-              className="li-field-placeholder w-full resize-y px-4 py-2.5 bg-[var(--color-ether-surface-ghost)] border border-white/[0.06] rounded-xl text-[var(--color-primary)] text-sm focus:outline-none focus:border-[var(--color-gold)]/50 hover:border-[var(--color-gold)]/30 transition-colors placeholder:text-[var(--color-secondary)]"
+              className="li-field-placeholder li-ether-input w-full resize-y px-4 py-2.5 rounded-xl text-[var(--color-primary)] text-sm placeholder:text-[var(--color-secondary)]"
             />
           </div>
         )}
@@ -1159,41 +1260,19 @@ export function MetadataSidebar({
         {/* Date */}
         <div>
           <label htmlFor="metadata-date" className="text-[var(--text-label)] text-[var(--color-muted)] mb-2 block" style={{ fontFamily: 'var(--font-order)', letterSpacing: '0.08em' }}>{t('date')}</label>
-          <input
+          <DateField
             id="metadata-date"
-            type="date"
             value={metadata.date}
-            onChange={(e) => onUpdate({ date: e.target.value })}
-            className="w-full px-4 py-2.5 bg-[var(--color-ether-surface-ghost)] border border-white/[0.06] rounded-xl text-[var(--color-primary)] text-sm focus:outline-none focus:border-[var(--color-gold)]/50 hover:border-[var(--color-gold)]/30 transition-colors"
+            onCommit={(date) => updatePlaceOrDate({ date })}
+            commitOnComplete
+            className="li-ether-input w-full px-4 py-2.5 rounded-xl text-[var(--color-primary)] text-sm"
           />
         </div>
 
         {/* Topics */}
         <div>
-          <label htmlFor="metadata-topics-list" className="text-[var(--text-label)] text-[var(--color-muted)] mb-2 block" style={{ fontFamily: 'var(--font-order)', letterSpacing: '0.08em' }}>{t('topics')}</label>
-          <input
-            id="metadata-topics-list"
-            type="text"
-            value={(metadata.topics || []).join(', ')}
-            onChange={(e) => handleListChange('topics', e.target.value)}
-            className="li-field-placeholder mb-2 w-full px-4 py-2 bg-[var(--color-ether-surface-ghost)] border border-white/[0.06] rounded-xl text-[var(--color-primary)] text-sm focus:outline-none focus:border-[var(--color-gold)]/50 hover:border-[var(--color-gold)]/30 transition-colors placeholder:text-[var(--color-secondary)]"
-          />
-          <div className="flex flex-wrap gap-2">
-            {TOPICS.map((topic) => (
-              <button
-                key={topic.key}
-                type="button"
-                onClick={() => toggleTopic(topic.key)}
-                className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all ${
-                  metadata.topics?.includes(topic.key)
-                    ? 'bg-[var(--color-gold)]/20 text-[var(--color-gold)] border border-[var(--color-gold)]/30'
-                    : 'bg-[var(--color-ether-surface-ghost)] text-[var(--color-muted)] border border-white/[0.06] hover:bg-[var(--color-ether-control)]'
-                }`}
-              >
-                {t(topic.labelKey)}
-              </button>
-            ))}
-          </div>
+          <p className="text-[var(--text-label)] text-[var(--color-muted)] mb-2 block" style={{ fontFamily: 'var(--font-order)', letterSpacing: '0.08em' }}>{t('topics')}</p>
+          <TopicPicker label={t('topics')} selected={metadata.topics || []} onToggle={toggleTopic} />
         </div>
 
         {!isImportReviewScope && (
@@ -1209,9 +1288,19 @@ export function MetadataSidebar({
                 value={newMood}
                 onChange={(e) => setNewMood(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addMood())}
+                onBlur={addMood}
                 placeholder={t('moodInputPlaceholder')}
-                className="li-field-placeholder flex-1 px-4 py-2 bg-[var(--color-ether-surface-ghost)] border border-white/[0.06] rounded-xl text-[var(--color-primary)] text-sm focus:outline-none focus:border-[var(--color-gold)]/50 hover:border-[var(--color-gold)]/30 transition-colors placeholder:text-[var(--color-secondary)]"
+                className="li-field-placeholder li-ether-input flex-1 px-4 py-2 rounded-xl text-[var(--color-primary)] text-sm placeholder:text-[var(--color-secondary)]"
               />
+              <button
+                type="button"
+                onClick={addMood}
+                disabled={!newMood.trim()}
+                aria-label={t('add')}
+                className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-white/[0.08] bg-[var(--color-ether-surface-ghost)] text-[var(--color-secondary)] transition-colors hover:border-[var(--color-gold)]/45 hover:text-[var(--color-gold)] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <span className="material-symbols-outlined text-base" aria-hidden="true">add</span>
+              </button>
             </div>
             <div className="flex flex-wrap gap-2">
               {metadata.moods?.map((mood) => (
@@ -1222,6 +1311,7 @@ export function MetadataSidebar({
                   {mood}
                   <button
                     type="button"
+                    aria-label={`${t('remove')} ${mood}`}
                     onClick={() => removeMood(mood)}
                     className="text-[var(--color-cyan)]/70 hover:text-[var(--color-cyan)] transition-colors"
                   >
@@ -1238,66 +1328,83 @@ export function MetadataSidebar({
           <label htmlFor="metadata-tags" className="text-[var(--text-label)] text-[var(--color-muted)] mb-2 block" style={{ fontFamily: 'var(--font-order)', letterSpacing: '0.08em' }}>
             {t('tagsLabel')}
           </label>
-          <input
-            id="metadata-tags"
-            type="text"
-            value={(metadata.tags || []).join(', ')}
-            onChange={(e) => handleListChange('tags', e.target.value)}
-            className="li-field-placeholder w-full px-4 py-2 bg-[var(--color-ether-surface-ghost)] border border-white/[0.06] rounded-xl text-[var(--color-primary)] text-sm focus:outline-none focus:border-[var(--color-gold)]/50 hover:border-[var(--color-gold)]/30 transition-colors placeholder:text-[var(--color-secondary)]"
-          />
+          <ListInput id="metadata-tags" values={metadata.tags || []} onChange={(tags) => onUpdate({ tags })} />
         </div>
 
         {!isImportReviewScope && (
           <div className="grid grid-cols-2 max-[640px]:grid-cols-1 gap-4">
           {/* Location + Weather */}
           <div>
-            <div className="text-[var(--text-label)] text-[var(--color-muted)] mb-2 flex items-center gap-1" style={{ fontFamily: 'var(--font-order)', letterSpacing: '0.08em' }}>
-              <label htmlFor="metadata-location">{t('locationLabel')}</label>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <label htmlFor="metadata-location" className="text-[var(--text-label)] text-[var(--color-muted)] block" style={{ fontFamily: 'var(--font-order)', letterSpacing: '0.08em' }}>
+                {t('locationLabel')}
+              </label>
               <button
                 type="button"
-                onClick={() => void detectLocationAndWeather()}
-                disabled={isResolvingLocation || geolocation.loading}
-                className="ml-auto text-xs text-[var(--color-cyan)]/70 hover:text-[var(--color-cyan)] transition-colors disabled:opacity-50"
-                title={t('locationDetectHint')}
                 data-action="detect-location"
+                disabled={isResolvingLocation}
+                onClick={() => void detectLocationAndWeather()}
+                title={t('locationDetectHint')}
+                aria-label={t('locationDetectHint')}
+                className="li-ghost-btn li-ghost-btn--cyan inline-flex min-h-9 min-w-9 cursor-pointer items-center justify-center rounded-full px-2.5 max-sm:min-h-10 max-sm:min-w-10 disabled:cursor-not-allowed disabled:opacity-50"
+                style={{ fontFamily: 'var(--font-order)' }}
               >
-                {isResolvingLocation || geolocation.loading ? '...' : t('locate')}
+                <span className={`material-symbols-outlined text-base leading-none ${isResolvingLocation ? 'animate-spin' : ''}`} aria-hidden="true">
+                  {isResolvingLocation ? 'progress_activity' : 'my_location'}
+                </span>
               </button>
             </div>
             <input
               id="metadata-location"
               type="text"
               value={metadata.location || ''}
-              onChange={(e) => handleLocationChange(e.target.value)}
+              onChange={(e) => updatePlaceOrDate({ location: e.target.value })}
               placeholder={t('locationManualPlaceholder')}
-              className="li-field-placeholder w-full px-4 py-2.5 bg-[var(--color-ether-surface-ghost)] border border-white/[0.06] rounded-xl text-[var(--color-primary)] text-sm focus:outline-none focus:border-[var(--color-gold)]/50 hover:border-[var(--color-gold)]/30 transition-colors placeholder:text-[var(--color-secondary)]"
+              className="li-field-placeholder li-ether-input w-full px-4 py-2.5 rounded-xl text-[var(--color-primary)] text-sm placeholder:text-[var(--color-secondary)]"
             />
-            <p className="text-xs text-[var(--color-secondary)] mt-1" role="status">{locationHelperText}</p>
+            {locationStatus && (
+              <p className="mt-1 text-[0.68rem] text-[var(--color-muted)]" style={{ fontFamily: 'var(--font-order)' }}>
+                {locationStatus}
+              </p>
+            )}
           </div>
 
           <div>
-            <div className="text-[var(--text-label)] text-[var(--color-muted)] mb-2 flex items-center gap-1" style={{ fontFamily: 'var(--font-order)', letterSpacing: '0.08em' }}>
-              <label htmlFor="metadata-weather">{t('weatherLabel')}</label>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <label htmlFor="metadata-weather" className="text-[var(--text-label)] text-[var(--color-muted)] block" style={{ fontFamily: 'var(--font-order)', letterSpacing: '0.08em' }}>
+                {t('weatherLabel')}
+              </label>
               <button
                 type="button"
-                onClick={() => void queryWeatherForLocation()}
-                disabled={isResolvingWeather || !metadata.location?.trim()}
-                className="ml-auto text-xs text-[var(--color-cyan)]/70 hover:text-[var(--color-cyan)] transition-colors disabled:opacity-50"
-                title={t('weatherQueryHint')}
                 data-action="query-weather"
+                disabled={isResolvingWeather || !(metadata.location || '').trim()}
+                onClick={() => void queryWeatherForLocation(metadata.location)}
+                title={t('weatherQueryHint')}
+                aria-label={t('weatherQueryHint')}
+                className="li-ghost-btn li-ghost-btn--cyan inline-flex min-h-9 min-w-9 cursor-pointer items-center justify-center rounded-full px-2.5 max-sm:min-h-10 max-sm:min-w-10 disabled:cursor-not-allowed disabled:opacity-45"
+                style={{ fontFamily: 'var(--font-order)' }}
               >
-                {isResolvingWeather ? '...' : t('query')}
+                <span className={`material-symbols-outlined text-base leading-none ${isResolvingWeather ? 'animate-spin' : ''}`} aria-hidden="true">
+                  {isResolvingWeather ? 'progress_activity' : 'partly_cloudy_day'}
+                </span>
               </button>
             </div>
             <input
               id="metadata-weather"
               type="text"
               value={metadata.weather || ''}
-              onChange={(e) => onUpdate({ weather: e.target.value })}
+              onChange={(e) => {
+                weatherEditVersionRef.current += 1;
+                onUpdate({ weather: e.target.value });
+              }}
               placeholder={t('weatherPlaceholder')}
-              className="li-field-placeholder w-full px-4 py-2.5 bg-[var(--color-ether-surface-ghost)] border border-white/[0.06] rounded-xl text-[var(--color-primary)] text-sm focus:outline-none focus:border-[var(--color-gold)]/50 hover:border-[var(--color-gold)]/30 transition-colors placeholder:text-[var(--color-secondary)]"
+              className="li-field-placeholder li-ether-input w-full px-4 py-2.5 rounded-xl text-[var(--color-primary)] text-sm placeholder:text-[var(--color-secondary)]"
             />
-            <p className="text-xs text-[var(--color-secondary)] mt-1" role="status">{weatherHelperText}</p>
+            {weatherStatus && (
+              <p className="mt-1 text-[0.68rem] text-[var(--color-muted)]" style={{ fontFamily: 'var(--font-order)' }}>
+                {weatherStatus}
+              </p>
+            )}
           </div>
           </div>
         )}
@@ -1314,9 +1421,19 @@ export function MetadataSidebar({
                 value={newPerson}
                 onChange={(e) => setNewPerson(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addPerson())}
-                placeholder="Name..."
-                className="li-field-placeholder flex-1 px-4 py-2 bg-[var(--color-ether-surface-ghost)] border border-white/[0.06] rounded-xl text-[var(--color-primary)] text-sm focus:outline-none focus:border-[var(--color-gold)]/50 hover:border-[var(--color-gold)]/30 transition-colors placeholder:text-[var(--color-secondary)]"
+                onBlur={addPerson}
+                placeholder={t('people')}
+                className="li-field-placeholder li-ether-input flex-1 px-4 py-2 rounded-xl text-[var(--color-primary)] text-sm placeholder:text-[var(--color-secondary)]"
               />
+              <button
+                type="button"
+                onClick={addPerson}
+                disabled={!newPerson.trim()}
+                aria-label={t('add')}
+                className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-white/[0.08] bg-[var(--color-ether-surface-ghost)] text-[var(--color-secondary)] transition-colors hover:border-[var(--color-gold)]/45 hover:text-[var(--color-gold)] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <span className="material-symbols-outlined text-base" aria-hidden="true">add</span>
+              </button>
             </div>
             <div className="flex flex-wrap gap-2">
               {metadata.people?.map((person) => (
@@ -1327,6 +1444,7 @@ export function MetadataSidebar({
                   {person}
                   <button
                     type="button"
+                    aria-label={`${t('remove')} ${person}`}
                     onClick={() => removePerson(person)}
                     className="text-[var(--color-muted)] hover:text-[var(--color-coral)] transition-colors"
                   >
@@ -1345,7 +1463,7 @@ export function MetadataSidebar({
               value={metadata.project || ''}
               onChange={(e) => onUpdate({ project: e.target.value })}
               placeholder="Project..."
-              className="li-field-placeholder w-full px-4 py-2.5 bg-[var(--color-ether-surface-ghost)] border border-white/[0.06] rounded-xl text-[var(--color-primary)] text-sm focus:outline-none focus:border-[var(--color-gold)]/50 hover:border-[var(--color-gold)]/30 transition-colors placeholder:text-[var(--color-secondary)]"
+              className="li-field-placeholder li-ether-input w-full px-4 py-2.5 rounded-xl text-[var(--color-primary)] text-sm placeholder:text-[var(--color-secondary)]"
             />
           </div>
           </div>
@@ -1357,16 +1475,26 @@ export function MetadataSidebar({
             <label htmlFor="metadata-links" className="text-[var(--text-label)] text-[var(--color-muted)] mb-2 block" style={{ fontFamily: 'var(--font-order)', letterSpacing: '0.08em' }}>
               {t('linksLabel')}
             </label>
-            <input
-              id="metadata-links"
-              type="text"
-              value={(metadata.links || []).join(', ')}
-              onChange={(e) => handleListChange('links', e.target.value)}
-              className="li-field-placeholder w-full px-4 py-2 bg-[var(--color-ether-surface-ghost)] border border-white/[0.06] rounded-xl text-[var(--color-primary)] text-sm focus:outline-none focus:border-[var(--color-gold)]/50 hover:border-[var(--color-gold)]/30 transition-colors placeholder:text-[var(--color-secondary)]"
-            />
+            <ListInput id="metadata-links" values={metadata.links || []} onChange={(links) => onUpdate({ links })} />
           </div>
         )}
       </div>
+
+      {onSave && (
+        <div className="mt-6 border-t border-white/[0.08] pt-4 sm:hidden">
+          <button
+            type="button"
+            data-testid="metadata-mobile-save-button"
+            data-action-state={isSaving ? 'pending' : 'idle'}
+            onClick={onSave}
+            disabled={saveDisabled || isSaving}
+            className="li-action-btn flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-[var(--color-gold)]/30 px-6 text-sm font-medium text-[var(--color-gold)] disabled:cursor-not-allowed disabled:opacity-50"
+            style={{ fontFamily: 'var(--font-control)' }}
+          >
+            {isSaving ? t('writeSavingAction') : saveLabel ?? t('metadataMobileSaveAction')}
+          </button>
+        </div>
+      )}
     </GlassCard>
   );
 }

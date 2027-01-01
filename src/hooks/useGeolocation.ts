@@ -9,13 +9,8 @@ interface GeolocationState {
 /**
  * Hook for browser geolocation — coordinates only.
  *
- * This hook only obtains browser coordinates and returns them as a
- * "lat, lng" string. Location naming and weather enrichment are handled by
- * the metadata UI through backend adapter routes, not by this hook.
- *
- * Permission is requested only when `detect()` is called by a UI flow.
- * Denial/unavailable/timeout does not erase draft text and does not
- * disable saving.
+ * Returns browser coordinates as a "lat, lng" string. Naming and IP/weather
+ * enrichment happen through backend adapter routes, not by this hook.
  */
 export function useGeolocation() {
   const [state, setState] = useState<GeolocationState>({
@@ -25,7 +20,7 @@ export function useGeolocation() {
   });
 
   const detect = useCallback(async (): Promise<string | null> => {
-    if (!navigator.geolocation) {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setState({ loading: false, error: 'Geolocation not available', location: null });
       return null;
     }
@@ -36,7 +31,7 @@ export function useGeolocation() {
       navigator.geolocation.getCurrentPosition(
         (position) => {
           const { latitude, longitude } = position.coords;
-          const locationString = `${latitude.toFixed(2)}, ${longitude.toFixed(2)}`;
+          const locationString = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
           setState({ loading: false, error: null, location: locationString });
           resolve(locationString);
         },
@@ -51,9 +46,9 @@ export function useGeolocation() {
           resolve(null);
         },
         {
-          enableHighAccuracy: true,
-          timeout: 10000,
-          maximumAge: 300000, // 5 min cache
+          enableHighAccuracy: false,
+          timeout: 8000,
+          maximumAge: 300000,
         },
       );
     });

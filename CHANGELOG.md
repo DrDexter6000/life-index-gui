@@ -1,5 +1,20 @@
 ## [Unreleased]
 
+## [1.0.0] - 2027-01-01
+
+### What users get
+- **Dual-track capture with zero photo loss**: The Core writes quick **Fragments** by default (idempotent retry with locked `source_message_id` and local timezone offset, safe recovery on partial attachment failures or `E0206` conflicts) and switches dynamically to Save-First structured **Journals** when metadata is filled. Uploaded photos keep lossless original bytes and full EXIF metadata.
+- **Magazine reader & 3-state backlinks**: Journal Detail routes cleanly across `journal`, `fragment`, and `digest` entries, displays aligned 2-line editorial drop caps, preserves strict 3-state backlinks (`loaded` / `empty` / `index_missing`), supports Digest `related_entries` optimistic-concurrency updates (`E0903`), and pairs fast derived image previews with an on-demand read-only EXIF Lightbox.
+- **Scheme C「星卷疏密」Panel & Star-Loom polish**: Archives combines `brief.v1` (On This Day + 7-Day Digest Pulse), Monthly Weave heatmap, Top-N facets, unified frameless Archive Workbenches & Orbit Studio exhibits (2 rounded Slabs max), smooth 6-stop cursor-tracking radial spotlight + golden border hover across all Panel cards, and calibrated Write/Zen translucency.
+- **Orbit AI+ relay & temporary remote access**: Orbit AI+ streams grounded answers via `/api/ask/health` and `/api/ask/stream` with single batched citation fetches (`POST /api/v1/reader/batch-get`). Desktop `/maintenance/host-agent` manages the built-in Orbit companion or external host-agent URL and reports remote channel status; v1.0 mobile remote access runs over temporary `cloudflared` Quick Tunnel links (`Public Link` / `npm run remote-link:start`), with long-term Tailscale Serve / Custom HTTPS pairing planned for v1.1.
+- **Mobile-first stability**: Locked App-Shell scroll container prevents Android browser address bars from shifting the fixed Star-Loom background; compact Write viewport eliminates unintended mobile drag while preserving native soft-keyboard behavior; stale-chunk auto-recovery and branded route ErrorBoundary protect open tabs across upgrades.
+
+### Included in this release
+- Stateless feature-sliced FastAPI BFF (`backend/features/{system,capture,reader,media,search,brief,ask,public_link}`) + shared `backend/core/*`, verified by 9 real-CLI `v2.1.0` sandbox contract tests and AST L1/APEX boundary guards.
+- Startup CLI `v2.1.0+` dual-version handshake (`GET /api/v1/system/handshake`) and upgrade banner (`CliVersionBanner`); the legacy `/api/version` / `/api/health` surfaces and `gui-upgrade --plan` enforce the same single `MIN_CLI_REPO_VERSION` floor.
+- Shared Scheme C surface primitives (`src/components/surface/Surface.tsx`), SSOT v2.1.0 contract adapter (`src/lib/v1-contract.ts`), scroll container helper (`src/lib/scroll-container.ts`), and stale-chunk recovery (`src/lib/lazy-route.ts`).
+- Retired legacy `/import`, zero-caller legacy write routes (`POST /api/journals`, `PUT /api/journals/{id}`), and embedded runtime-specific code paths in favor of honest Orbit Studio blueprints and provider-neutral Orbit AI+ relay.
+
 ## [0.6.0] - 2026-08-05
 
 ### What users get

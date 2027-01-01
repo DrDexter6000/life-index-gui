@@ -8,10 +8,13 @@ S3 exit gate:
   is used in production code.
 """
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from fastapi.testclient import TestClient
 
+from backend.core import cli_runner
 from backend.main import app
 from backend.routers import index_diag
 
@@ -264,3 +267,78 @@ def test_index_cache_dry_run_graceful_on_cli_failure():
     assert payload["ok"] is True
     assert payload["data"]["success"] is False
     assert payload["data"]["error"] == "cache-dry-run-unavailable"
+
+
+# ── Desktop-only serialized index rebuild ──────────────────────────────────
+
+
+def test_index_rebuild_uses_write_channel_and_surfaces_structured_result():
+    from backend.core import index_rebuild_args
+
+    class _WriteStubRunner:
+        def __init__(self) -> None:
+            self.write_calls: list[list[str]] = []
+
+        async def run_write_json(self, args: list[str], **_kwargs):
+            self.write_calls.append(list(args))
+            return {
+                "success": True,
+                "fts": {"success": True, "total": 42, "added": 42, "error": None},
+                "index_b": {"success": True, "fresh": True, "artifact": "index-b"},
+                "warnings": [],
+                "duration_seconds": 0.57,
+            }
+
+    stub = _WriteStubRunner()
+    app.dependency_overrides[index_diag.get_cli_runner] = lambda: stub
+    try:
+        response = client.post("/api/index/rebuild", json={"rebuild": True})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["success"] is True
+    assert data["fts"]["total"] == 42
+    assert data["index_b"]["fresh"] is True
+    assert data["warnings"] == []
+    assert stub.write_calls == [index_rebuild_args(rebuild=True)]
+
+
+def test_index_rebuild_maps_lock_timeout_to_503():
+    from backend.core import CLIError
+
+    class _BusyRunner:
+        async def run_write_json(self, args: list[str], **_kwargs):
+            raise CLIError(1, "lock busy", "", code="LOCK_TIMEOUT")
+
+    app.dependency_overrides[index_diag.get_cli_runner] = lambda: _BusyRunner()
+    try:
+        response = client.post("/api/index/rebuild", json={"rebuild": True})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "LOCK_TIMEOUT"
+
+
+# ── Diagnostics during a rebuild ───────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_index_check_waits_for_an_in_flight_rebuild():
+    """A mid-rebuild check would report every entry as missing from the index."""
+    order: list[str] = []
+    adapter = MagicMock()
+
+    async def _check():
+        order.append("check")
+        return {"healthy": True}
+
+    adapter.index_check = _check
+    async with cli_runner._current_write_lock():
+        task = asyncio.create_task(index_diag.index_check(cli=adapter))
+        await asyncio.sleep(0.01)
+        order.append("rebuild finished")
+    await task
+    assert order == ["rebuild finished", "check"]

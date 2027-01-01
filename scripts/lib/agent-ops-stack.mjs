@@ -10,28 +10,17 @@ import { checkDevEnvironment } from './require-dev-env.mjs';
 
 export const DEFAULT_BACKEND_PORT = 8000;
 export const DEFAULT_FRONTEND_PORT = 5173;
-export const REFERENCE_BRIDGE_PORT = 8791;
-export const REFERENCE_BRIDGE_URL = `http://127.0.0.1:${REFERENCE_BRIDGE_PORT}`;
+export const DEFAULT_ORBIT_PORT = 8791;
 const OWNERSHIP_ENV = 'LIFE_INDEX_GUI_AGENT_OPS';
 const moduleRepoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BACKEND_PYTHON_SUPPORTED_RANGE = '3.11-3.13';
 const BACKEND_PYTHON_MIN = { major: 3, minor: 11 };
 const BACKEND_PYTHON_MAX = { major: 3, minor: 13 };
 
-function isTrustedReferenceBridge(referenceBridge) {
-  return referenceBridge?.bridgeReady === true
-    && ['spawned-ready', 'reused-ready'].includes(referenceBridge.status);
-}
-
-export function createBackendChildEnv(callerEnv = {}, referenceBridge = null) {
+export function createBackendChildEnv(callerEnv = {}) {
   const childEnv = { ...callerEnv };
-  if (String(callerEnv.LIFE_INDEX_HOST_AGENT_URL ?? '').trim()) {
-    return childEnv;
-  }
-
-  delete childEnv.LIFE_INDEX_HOST_AGENT_URL;
-  if (isTrustedReferenceBridge(referenceBridge)) {
-    childEnv.LIFE_INDEX_HOST_AGENT_URL = REFERENCE_BRIDGE_URL;
+  if (!String(callerEnv.LIFE_INDEX_HOST_AGENT_URL ?? '').trim()) {
+    delete childEnv.LIFE_INDEX_HOST_AGENT_URL;
   }
   return childEnv;
 }
@@ -102,6 +91,11 @@ function isProjectOwnedProcess(processInfo, {
       && text.includes('backend.main:app')
       && hasUniqueExactOptionPath(commandLine, '--app-dir', repoRoot, platform);
   }
+  if (role === 'orbit') {
+    return text.includes('uvicorn')
+      && text.includes('orbit.app:app')
+      && hasUniqueExactOptionPath(commandLine, '--app-dir', repoRoot, platform);
+  }
   if (role === 'frontend') {
     const frontendConfigPath = `${String(repoRoot).replace(/[\\/]+$/, '')}/vite.config.ts`;
     return text.includes('vite')
@@ -111,11 +105,6 @@ function isProjectOwnedProcess(processInfo, {
         frontendConfigPath,
         platform,
       );
-  }
-  if (role === 'reference-bridge') {
-    return text.includes('uvicorn')
-      && text.includes('host_agent_bridge.server:app')
-      && hasUniqueExactOptionPath(commandLine, '--app-dir', repoRoot, platform);
   }
   return false;
 }
@@ -163,18 +152,35 @@ export function createLaunchCommands({
   repoRoot,
   backendPort = DEFAULT_BACKEND_PORT,
   frontendPort = DEFAULT_FRONTEND_PORT,
+  orbitPort = DEFAULT_ORBIT_PORT,
+  host = '127.0.0.1',
   pythonCommand,
 } = {}) {
   const root = resolve(repoRoot ?? process.cwd());
+  const resolvedPython = pythonCommand ?? resolvePythonCommand({ repoRoot: root });
   return {
+    orbit: {
+      command: resolvedPython,
+      args: [
+        '-m',
+        'uvicorn',
+        'orbit.app:app',
+        '--host',
+        host,
+        '--port',
+        String(orbitPort),
+        '--app-dir',
+        root,
+      ],
+    },
     backend: {
-      command: pythonCommand ?? resolvePythonCommand({ repoRoot: root }),
+      command: resolvedPython,
       args: [
         '-m',
         'uvicorn',
         'backend.main:app',
         '--host',
-        '127.0.0.1',
+        host,
         '--port',
         String(backendPort),
         '--app-dir',
@@ -187,7 +193,7 @@ export function createLaunchCommands({
         join(root, 'node_modules', 'vite', 'bin', 'vite.js'),
         'preview',
         '--host',
-        '127.0.0.1',
+        host,
         '--port',
         String(frontendPort),
         '--strictPort',
@@ -195,28 +201,6 @@ export function createLaunchCommands({
         join(root, 'vite.config.ts'),
       ],
     },
-  };
-}
-
-export function createReferenceBridgeLaunchCommand({
-  repoRoot = moduleRepoRoot,
-  port = REFERENCE_BRIDGE_PORT,
-  pythonCommand,
-} = {}) {
-  const root = resolve(repoRoot);
-  return {
-    command: pythonCommand ?? resolvePythonCommand({ repoRoot: root }),
-    args: [
-      '-m',
-      'uvicorn',
-      'host_agent_bridge.server:app',
-      '--host',
-      '127.0.0.1',
-      '--port',
-      String(port),
-      '--app-dir',
-      root,
-    ],
   };
 }
 
@@ -566,193 +550,24 @@ export async function waitForUrl(
   return { ok: false, error: lastError || 'timeout', elapsedMs: Date.now() - started };
 }
 
-export async function startReferenceBridge({
-  repoRoot = moduleRepoRoot,
-  port = REFERENCE_BRIDGE_PORT,
-  healthTimeoutMs = 15000,
-  getOwners = getPortOwners,
-  spawnBridge,
-  waitForHealth = (url, timeoutMs) => waitForUrl(url, timeoutMs),
-  stopProcess = stopPid,
-} = {}) {
-  const root = resolve(repoRoot);
-  const healthUrl = `http://127.0.0.1:${port}/health`;
-  const owners = await getOwners(port);
-
-  if (owners.length > 0) {
-    const classified = classifyPortOwners({
-      port,
-      role: 'reference-bridge',
-      repoRoot: root,
-      owners,
-    });
-    if (classified.blocked.length > 0) {
-      return {
-        status: 'blocked',
-        bridgeReady: false,
-        startedByCall: false,
-        process: null,
-        owners,
-        blocked: classified.blocked,
-        error: {
-          code: `PORT_${port}_OCCUPIED_BY_UNKNOWN`,
-          message: `Port ${port} is occupied by a process that cannot be confirmed as this project's reference bridge.`,
-        },
-      };
-    }
-
-    const health = await waitForHealth(healthUrl, Math.min(healthTimeoutMs, 5000));
-    if (health.ok) {
-      const verifiedOwners = await getOwners(port);
-      const verified = classifyPortOwners({
-        port,
-        role: 'reference-bridge',
-        repoRoot: root,
-        owners: verifiedOwners,
-      });
-      if (verified.blocked.length > 0 || verified.safeToStop.length === 0) {
-        return {
-          status: 'ownership-lost',
-          bridgeReady: false,
-          startedByCall: false,
-          process: null,
-          owners: verifiedOwners,
-          blocked: verified.blocked,
-          health,
-          error: {
-            code: 'REFERENCE_BRIDGE_OWNERSHIP_LOST',
-            message: 'Reference bridge ownership changed while health was being checked.',
-          },
-        };
-      }
-    }
-    return {
-      status: health.ok ? 'reused-ready' : 'reused-unhealthy',
-      bridgeReady: health.ok === true,
-      startedByCall: false,
-      process: null,
-      owners,
-      blocked: [],
-      health,
-    };
-  }
-
-  const launch = createReferenceBridgeLaunchCommand({ repoRoot: root, port });
-  const processInfo = spawnBridge
-    ? spawnBridge(launch)
-    : spawnTracked(launch.command, launch.args, {
-      cwd: root,
-      name: 'reference-bridge',
-    });
-  const health = await waitForHealth(healthUrl, healthTimeoutMs);
-  if (!health.ok) {
-    const cleanup = await stopProcess(processInfo.pid);
-    return {
-      status: 'spawned-unhealthy',
-      bridgeReady: false,
-      startedByCall: true,
-      process: processInfo,
-      health,
-      cleanup,
-      cleanedUp: cleanup.stopped === true,
-    };
-  }
-
-  const verifiedOwners = await getOwners(port);
-  const verified = classifyPortOwners({
-    port,
-    role: 'reference-bridge',
-    repoRoot: root,
-    owners: verifiedOwners,
-  });
-  const spawnedPidIsOwner = verified.safeToStop.some(
-    (owner) => Number(owner.pid) === Number(processInfo.pid),
-  );
-  if (verified.blocked.length > 0 || !spawnedPidIsOwner) {
-    const cleanup = await stopProcess(processInfo.pid);
-    return {
-      status: 'spawned-ownership-lost',
-      bridgeReady: false,
-      startedByCall: true,
-      process: processInfo,
-      owners: verifiedOwners,
-      blocked: verified.blocked,
-      health,
-      cleanup,
-      cleanedUp: cleanup.stopped === true,
-      error: {
-        code: 'REFERENCE_BRIDGE_OWNERSHIP_LOST',
-        message: 'The healthy listener could not be bound to the bridge process started by this call.',
-      },
-    };
-  }
-
-  return {
-    status: 'spawned-ready',
-    bridgeReady: true,
-    startedByCall: true,
-    process: processInfo,
-    health,
-    cleanedUp: false,
-  };
-}
-
-export async function stopReferenceBridge(
-  bridge,
-  { stopProcess = stopPid } = {},
-) {
-  if (!bridge?.startedByCall) {
-    return { stopped: false, reason: 'not-started-by-call' };
-  }
-  if (bridge.cleanedUp) {
-    return { stopped: true, reason: 'already-cleaned' };
-  }
-  const result = await stopProcess(bridge.process?.pid);
-  bridge.cleanedUp = result.stopped === true;
-  return result;
-}
-
 export async function prepareHostAgentEndpoint({
-  repoRoot = moduleRepoRoot,
   env = process.env,
-  startBridge = startReferenceBridge,
 } = {}) {
   const callerEnv = { ...env };
   const configuredUrl = String(callerEnv.LIFE_INDEX_HOST_AGENT_URL ?? '').trim();
   if (configuredUrl) {
     return {
       env: callerEnv,
-      referenceBridge: {
-        status: 'external-configured',
-        bridgeReady: false,
-        startedByCall: false,
-        process: null,
-        configuredUrl,
-      },
       hostEndpointConfigured: true,
+      configuredUrl,
     };
   }
 
-  let referenceBridge;
-  try {
-    referenceBridge = await startBridge({ repoRoot: resolve(repoRoot) });
-  } catch (error) {
-    referenceBridge = {
-      status: 'unavailable',
-      bridgeReady: false,
-      startedByCall: false,
-      process: null,
-      error: {
-        code: 'REFERENCE_BRIDGE_START_FAILED',
-        message: error?.message ?? String(error),
-      },
-    };
-  }
-
+  delete callerEnv.LIFE_INDEX_HOST_AGENT_URL;
   return {
     env: callerEnv,
-    referenceBridge,
-    hostEndpointConfigured: isTrustedReferenceBridge(referenceBridge),
+    hostEndpointConfigured: false,
+    configuredUrl: null,
   };
 }
 
@@ -781,20 +596,16 @@ export async function queryStructuredHostAgentHealth({
 
 export function projectReadinessFacts({
   guiReady = false,
-  bridgeReady = false,
-  hostEndpointConfigured,
+  hostEndpointConfigured = false,
   hostHealth = null,
 } = {}) {
-  const endpointConfigured = hostEndpointConfigured === undefined
-    ? bridgeReady === true
-    : hostEndpointConfigured === true;
+  const endpointConfigured = hostEndpointConfigured === true;
   const strictHostReady = endpointConfigured
     && hostHealth?.running === true
     && hostHealth?.ready === true
     && hostHealth?.degraded === false;
   return {
     guiReady: guiReady === true,
-    referenceBridgeReady: bridgeReady === true,
     externalHostReady: strictHostReady,
     aiPlusReady: guiReady === true && strictHostReady,
   };
@@ -840,7 +651,6 @@ export async function runVerifyStack({
     noOrphans: false,
   };
   const launched = [];
-  let referenceBridge = null;
   let hostEndpointConfigured = false;
   let hostHealth = null;
   let guiReady = false;
@@ -881,19 +691,13 @@ export async function runVerifyStack({
     }
 
     const hostEndpoint = await prepareHostAgentEndpoint({
-      repoRoot: root,
       env: process.env,
     });
-    referenceBridge = hostEndpoint.referenceBridge;
     hostEndpointConfigured = hostEndpoint.hostEndpointConfigured;
-    result.steps.push({ name: 'reference-bridge', ...referenceBridge, process: undefined });
-    if (!referenceBridge.bridgeReady && referenceBridge.error) {
-      result.warnings.push(referenceBridge.error);
-    }
 
     const backend = spawnTracked(launch.backend.command, launch.backend.args, {
       cwd: root,
-      env: createBackendChildEnv(hostEndpoint.env, referenceBridge),
+      env: createBackendChildEnv(hostEndpoint.env),
       name: 'backend',
     });
     launched.push(backend);
@@ -938,7 +742,6 @@ export async function runVerifyStack({
     guiReady = true;
     result.readiness = projectReadinessFacts({
       guiReady,
-      bridgeReady: referenceBridge.bridgeReady,
       hostEndpointConfigured,
       hostHealth,
     });
@@ -959,15 +762,6 @@ export async function runVerifyStack({
       }
     }
 
-    let referenceBridgeCleanup = { stopped: true, reason: 'not-acquired' };
-    if (referenceBridge) {
-      referenceBridgeCleanup = await stopReferenceBridge(referenceBridge);
-      result.cleanup.push({
-        name: 'reference-bridge',
-        ...referenceBridgeCleanup,
-      });
-    }
-
     const remaining = [];
     for (const item of ports) {
       const owners = await getPortOwners(item.port);
@@ -977,12 +771,9 @@ export async function runVerifyStack({
       }
       remaining.push(...classified.safeToStop);
     }
-    const referenceBridgeClean = !referenceBridge?.startedByCall
-      || referenceBridgeCleanup.stopped === true;
-    result.noOrphans = remaining.length === 0 && referenceBridgeClean;
+    result.noOrphans = remaining.length === 0;
     result.readiness = projectReadinessFacts({
       guiReady,
-      bridgeReady: referenceBridge?.bridgeReady === true,
       hostEndpointConfigured,
       hostHealth,
     });
@@ -994,7 +785,7 @@ export async function stopAllProjectProcesses({
   repoRoot = moduleRepoRoot,
   backendPort = DEFAULT_BACKEND_PORT,
   frontendPort = DEFAULT_FRONTEND_PORT,
-  referenceBridgePort = REFERENCE_BRIDGE_PORT,
+  orbitPort = DEFAULT_ORBIT_PORT,
   getOwners = getPortOwners,
   stopProcess = stopPid,
 } = {}) {
@@ -1007,9 +798,9 @@ export async function stopAllProjectProcesses({
     blocked: [],
   };
   for (const item of [
+    { port: orbitPort, role: 'orbit' },
     { port: backendPort, role: 'backend' },
     { port: frontendPort, role: 'frontend' },
-    { port: referenceBridgePort, role: 'reference-bridge' },
   ]) {
     const owners = await getOwners(item.port);
     const classified = classifyPortOwners({ ...item, repoRoot: root, owners });

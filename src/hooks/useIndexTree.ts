@@ -54,10 +54,11 @@ export const indexTreeKeys = {
 };
 
 /** Fetch canonical facet menus. The GUI presents values; it does not choose tools. */
-export function useIndexTreeDiscover(params: IndexTreeDiscoverParams = {}) {
+export function useIndexTreeDiscover(params: IndexTreeDiscoverParams = {}, enabled = true) {
   return useQuery({
     queryKey: indexTreeKeys.discover(params),
     queryFn: () => indexTreeAPI.discover(params),
+    enabled,
     staleTime: 60 * 1000,
     retry: 1,
   });

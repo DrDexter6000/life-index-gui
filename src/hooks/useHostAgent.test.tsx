@@ -1,10 +1,12 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor, act } from '@testing-library/react';
+import { render, renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
 import {
   DEFAULT_HOST_AGENT_STREAM_TIMEOUT_MS,
+  HostAgentStreamProvider,
   hostAgentKeys,
+  resetHostAgentConversationPersistence,
   useHostAgentHealth,
   useHostAgentMetadataProposal,
   useHostAgentStream,
@@ -19,7 +21,11 @@ function createWrapper() {
     },
   });
   return function Wrapper({ children }: { children: ReactNode }) {
-    return createElement(QueryClientProvider, { client: queryClient }, children);
+    return createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      createElement(HostAgentStreamProvider, null, children),
+    );
   };
 }
 
@@ -32,15 +38,20 @@ function mockFetchSuccess(data: unknown) {
   } as Response;
 }
 
+function mockFetchBare(data: unknown) {
+  return {
+    ok: true,
+    status: 200,
+    statusText: 'OK',
+    text: () => Promise.resolve(JSON.stringify(data)),
+  } as Response;
+}
+
 const unavailableHealth = {
-  schema_version: 'gui.host_agent.health.v1',
-  running: false,
+  state: 'not_configured',
+  configured: false,
   ready: false,
-  degraded: true,
-  mode: 'UNAVAILABLE',
-  reason: 'host-agent-unconfigured',
-  runtime: { kind: 'external-host-agent', interface_version: 'v1' },
-  checks: [{ name: 'interface_reachable', status: 'unavailable' }],
+  reason: 'host_agent_not_configured',
 };
 
 const partialFinal = {
@@ -83,11 +94,11 @@ describe('useHostAgentHealth', () => {
     vi.restoreAllMocks();
   });
 
-  it('fetches runtime-neutral health through /api/host-agent/health', async () => {
+  it('fetches and normalizes health through /api/ask/health', async () => {
     let capturedUrl = '';
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       capturedUrl = url as string;
-      return mockFetchSuccess(unavailableHealth);
+      return mockFetchBare(unavailableHealth);
     });
 
     const { result } = renderHook(() => useHostAgentHealth(), {
@@ -95,15 +106,24 @@ describe('useHostAgentHealth', () => {
     });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(capturedUrl).toBe('/api/host-agent/health');
+    expect(capturedUrl).toBe('/api/ask/health');
     expect(result.current.data?.mode).toBe('UNAVAILABLE');
-    expect(result.current.data?.reason).toBe('host-agent-unconfigured');
+    expect(result.current.data?.reason).toBe('host_agent_not_configured');
+    expect(result.current.data).toMatchObject({
+      schema_version: 'gui.host_agent.health.v1',
+      running: false,
+      ready: false,
+      degraded: true,
+      state: 'not_configured',
+      configured: false,
+      checks: [],
+    });
   });
 
   it('stays idle and performs no health fetch when disabled', async () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(mockFetchSuccess(unavailableHealth));
+      .mockResolvedValue(mockFetchBare(unavailableHealth));
 
     const { result } = renderHook(() => useHostAgentHealth(false), {
       wrapper: createWrapper(),
@@ -179,6 +199,7 @@ describe('useHostAgentMetadataProposal', () => {
 describe('useHostAgentStream', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    resetHostAgentConversationPersistence();
   });
 
   it('does not start a stream until explicitly started', () => {
@@ -326,6 +347,60 @@ describe('useHostAgentStream', () => {
     expect(result.current.error?.message).toContain('final response');
   });
 
+  it('retries an interrupted turn in place, in the same conversation', async () => {
+    let attempt = 0;
+    const stream = vi.spyOn(hostAgentAPI, 'stream').mockImplementation(async function* () {
+      attempt += 1;
+      if (attempt === 2) {
+        yield { type: 'status', data: { phase: 'answering', message: 'partial' } };
+        return;
+      }
+      yield { type: 'final', data: partialFinal };
+    });
+    const { result } = renderHook(() => useHostAgentStream(), { wrapper: createWrapper() });
+
+    await act(async () => { await result.current.start('first question'); });
+    await act(async () => { await result.current.start('interrupted question'); });
+    expect(result.current.turns.map((turn) => turn.status)).toEqual(['complete', 'error']);
+
+    await act(async () => { await result.current.retry(); });
+
+    expect(result.current.turns.map((turn) => [turn.query, turn.status])).toEqual([
+      ['first question', 'complete'],
+      ['interrupted question', 'complete'],
+    ]);
+    expect(stream.mock.calls[2]).toEqual([
+      'interrupted question',
+      expect.objectContaining({ conversationId: result.current.conversationId }),
+    ]);
+
+    // Nothing left to retry: a finished answer is never asked again.
+    await act(async () => { await result.current.retry(); });
+    expect(stream).toHaveBeenCalledTimes(3);
+  });
+
+  it('retries a cancelled turn', async () => {
+    let attempt = 0;
+    vi.spyOn(hostAgentAPI, 'stream').mockImplementation(async function* (_query, options) {
+      attempt += 1;
+      if (attempt === 1) {
+        await new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      }
+      yield { type: 'final', data: partialFinal };
+    });
+    const { result } = renderHook(() => useHostAgentStream(), { wrapper: createWrapper() });
+
+    act(() => { void result.current.start('stopped question'); });
+    act(() => { result.current.cancel(); });
+    expect(result.current.turns[0].status).toBe('cancelled');
+
+    await act(async () => { await result.current.retry(); });
+    expect(result.current.turns).toHaveLength(1);
+    expect(result.current.turns[0].status).toBe('complete');
+  });
+
   it('ignores late events from an aborted prior request', async () => {
     let releaseOld!: () => void;
     const oldGate = new Promise<void>((resolve) => {
@@ -426,5 +501,130 @@ describe('useHostAgentStream', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('persists completed turns across unmount/remount and reset wipes the store', async () => {
+    const streamSpy = vi.spyOn(hostAgentAPI, 'stream').mockImplementation(streamEvents);
+
+    const first = renderHook(() => useHostAgentStream(), { wrapper: createWrapper() });
+    const conversationId = first.result.current.conversationId;
+    await act(async () => {
+      await first.result.current.start('最近晚睡趋势怎么样？');
+    });
+    expect(first.result.current.turns).toHaveLength(1);
+    first.unmount();
+
+    // The sessionStorage backup must exist for full-page reloads too.
+    expect(window.sessionStorage.getItem('li:host-agent-conversation')).toContain('最近晚睡趋势怎么样？');
+
+    const remounted = renderHook(() => useHostAgentStream(), { wrapper: createWrapper() }).result;
+    expect(remounted.current.turns).toHaveLength(1);
+    expect(remounted.current.turns[0].query).toBe('最近晚睡趋势怎么样？');
+    expect(remounted.current.turns[0].finalResponse?.mode).toBe('PARTIAL');
+    expect(remounted.current.conversationId).toBe(conversationId);
+    expect(remounted.current.status).toBe('complete');
+
+    act(() => {
+      remounted.current.reset();
+    });
+    expect(remounted.current.turns).toHaveLength(0);
+    expect(window.sessionStorage.getItem('li:host-agent-conversation')).toBeNull();
+
+    // A brand-new mount starts an empty conversation, not the wiped thread.
+    const fresh = renderHook(() => useHostAgentStream(), { wrapper: createWrapper() }).result;
+    expect(fresh.current.turns).toHaveLength(0);
+    expect(fresh.current.status).toBe('idle');
+    streamSpy.mockRestore();
+  });
+
+  it('brings the last conversation back until a new question is asked', async () => {
+    const streamSpy = vi.spyOn(hostAgentAPI, 'stream').mockImplementation(streamEvents);
+    const { result } = renderHook(() => useHostAgentStream(), { wrapper: createWrapper() });
+    await act(async () => {
+      await result.current.start('去年冬天去了哪里？');
+    });
+    const { conversationId } = result.current;
+
+    act(() => result.current.reset());
+    expect(result.current.turns).toHaveLength(0);
+    expect(result.current.canRestorePrevious).toBe(true);
+    act(() => result.current.restorePrevious());
+    expect(result.current.turns.map((turn) => turn.query)).toEqual(['去年冬天去了哪里？']);
+    expect(result.current.conversationId).toBe(conversationId);
+    expect(result.current.status).toBe('complete');
+    expect(result.current.canRestorePrevious).toBe(false);
+
+    act(() => result.current.reset());
+    await act(async () => {
+      await result.current.start('换个话题');
+    });
+    expect(result.current.canRestorePrevious).toBe(false);
+    expect(result.current.turns.map((turn) => turn.query)).toEqual(['换个话题']);
+    streamSpy.mockRestore();
+  });
+
+  it('goes on answering while another page is open', async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const streamSpy = vi.spyOn(hostAgentAPI, 'stream').mockImplementation(async function* () {
+      yield { type: 'status', data: { phase: 'calling_host_agent', message: 'Calling configured host agent runtime.' } };
+      await gate;
+      yield { type: 'final', data: partialFinal };
+    });
+    const seen: { current: ReturnType<typeof useHostAgentStream> | null } = { current: null };
+    function AskPage() {
+      seen.current = useHostAgentStream();
+      return null;
+    }
+    const app = render(createElement(AskPage), { wrapper: createWrapper() });
+    act(() => void seen.current?.start('还没答完的问题'));
+    await waitFor(() => expect(seen.current?.status).toBe('streaming'));
+
+    app.rerender(null);
+    seen.current = null;
+    await act(async () => {
+      finish();
+      await gate;
+    });
+    app.rerender(createElement(AskPage));
+
+    await waitFor(() => expect(seen.current?.status).toBe('complete'));
+    expect(seen.current?.turns.map((turn) => turn.query)).toEqual(['还没答完的问题']);
+    streamSpy.mockRestore();
+  });
+
+  it('restores an in-flight turn as cancelled instead of a frozen progress panel', async () => {
+    let releaseStream!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseStream = resolve;
+    });
+    const streamSpy = vi.spyOn(hostAgentAPI, 'stream').mockImplementation(async function* () {
+      yield { type: 'status', data: { phase: 'calling_host_agent', message: 'Calling configured host agent runtime.' } };
+      await gate;
+      yield { type: 'final', data: partialFinal };
+    });
+
+    const first = renderHook(() => useHostAgentStream(), { wrapper: createWrapper() });
+    let startPromise!: Promise<void>;
+    act(() => {
+      startPromise = first.result.current.start('还没答完的问题');
+    });
+    await waitFor(() => expect(first.result.current.status).toBe('streaming'));
+
+    // The whole app goes away, as when the page is reloaded.
+    first.unmount();
+
+    const remounted = renderHook(() => useHostAgentStream(), { wrapper: createWrapper() }).result;
+    expect(remounted.current.turns).toHaveLength(1);
+    expect(remounted.current.turns[0].status).toBe('cancelled');
+    expect(remounted.current.status).toBe('cancelled');
+
+    await act(async () => {
+      releaseStream();
+      await startPromise;
+    });
+    streamSpy.mockRestore();
   });
 });

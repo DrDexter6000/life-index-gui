@@ -16,23 +16,6 @@ export function manualChunks(id: string) {
 
   if (moduleId.includes('/node_modules/')) {
     if (
-      moduleId.includes('/echarts/')
-      || moduleId.includes('/zrender/')
-      || moduleId.includes('/echarts-for-react/')
-    ) {
-      return 'echarts-vendor'
-    }
-
-    if (
-      moduleId.includes('/@nivo/')
-      || moduleId.includes('/recharts/')
-      || moduleId.includes('/d3-')
-      || moduleId.includes('/victory-vendor/')
-    ) {
-      return 'charts-vendor'
-    }
-
-    if (
       moduleId.includes('/react/')
       || moduleId.includes('/react-dom/')
       || moduleId.includes('/scheduler/')
@@ -64,17 +47,7 @@ export function manualChunks(id: string) {
     return 'route-recall'
   }
 
-  if (
-    moduleId.includes('/src/app/routes/ImportWorkflow')
-    || moduleId.includes('/src/hooks/useImports')
-  ) {
-    return 'route-import'
-  }
-
-  if (
-    moduleId.includes('/src/app/routes/IndexTreeDiagnostics')
-    || moduleId.includes('/src/hooks/useIndexTree')
-  ) {
+  if (moduleId.includes('/src/app/routes/IndexTreeDiagnostics')) {
     return 'route-index-tree'
   }
 }
@@ -106,7 +79,7 @@ export default defineConfig({
     },
   },
   build: {
-    chunkSizeWarningLimit: 1200,
+    chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
         manualChunks,
