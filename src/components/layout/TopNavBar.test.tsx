@@ -8,6 +8,7 @@ import { useUIStore } from '@/stores/ui';
 import enTranslations from '@/i18n/en.json';
 import zhTranslations from '@/i18n/zh.json';
 import { AI_PLUS_FEATURE_ENABLES } from '@/lib/health-status';
+import { readAppStyles } from '@/test/read-app-styles';
 
 function LocationProbe() {
   const location = useLocation();
@@ -67,7 +68,7 @@ const readyHostAgentHealth = {
 };
 
 describe('TopNavBar', () => {
-  const cssSource = fs.readFileSync(path.resolve(__dirname, '../../styles/tailwind.css'), 'utf8');
+  const cssSource = readAppStyles().css;
 
   beforeEach(() => {
     useUIStore.getState().setAppPhase('content');

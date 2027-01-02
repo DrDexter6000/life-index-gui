@@ -456,15 +456,13 @@ export function DeleteEntryDialog({
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-white/[0.08] px-6 py-4">
           <div className="min-w-0">
             <p
-              className="mb-1 text-xs uppercase tracking-widest text-[var(--color-coral)]"
-              style={{ fontFamily: 'var(--font-order)' }}
+              className="mb-1 text-xs uppercase tracking-widest text-[var(--color-coral)] font-order"
             >
               {t('deleteDialogKicker')}
             </p>
             <h2
               id="delete-entry-dialog-title"
-              className="text-lg font-normal text-[var(--color-primary)]"
-              style={{ fontFamily: 'var(--font-divine)' }}
+              className="text-lg font-normal text-[var(--color-primary)] font-divine"
             >
               {t('deleteDialogTitle')}
             </h2>
@@ -475,8 +473,7 @@ export function DeleteEntryDialog({
             disabled={isBusyApplying}
             onClick={onClose}
             aria-label={t('cancelEdit')}
-            className="shrink-0 cursor-pointer rounded-full border border-white/[0.12] px-3 py-1.5 text-xs text-[var(--color-muted)] transition-colors hover:border-white/[0.25] hover:text-[var(--color-primary)] disabled:opacity-40"
-            style={{ fontFamily: 'var(--font-control)' }}
+            className="shrink-0 cursor-pointer rounded-full border border-white/[0.12] px-3 py-1.5 text-xs text-[var(--color-muted)] transition-colors hover:border-white/[0.25] hover:text-[var(--color-primary)] disabled:opacity-40 font-control"
           >
             {t('cancelEdit')}
           </button>
@@ -485,7 +482,7 @@ export function DeleteEntryDialog({
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
           {/* Entry identity summary */}
           <div className="rounded-xl border border-white/[0.08] bg-[var(--color-ether-surface-ghost)] px-4 py-3">
-            <div className="mb-1 flex items-center gap-2 text-xs text-[var(--color-muted)]" style={{ fontFamily: 'var(--font-order)' }}>
+            <div className="mb-1 flex items-center gap-2 text-xs text-[var(--color-muted)] font-order">
               <span className="text-[var(--color-gold)]">
                 {resolvedKind === 'fragment' ? t('entryKindBadgeFragment') : t('entryKindBadgeJournal')}
               </span>
@@ -532,7 +529,7 @@ export function DeleteEntryDialog({
               {/* Honest impact ledger */}
               <dl data-testid="delete-impact-ledger" className="divide-y divide-white/[0.07] border-y border-white/[0.07] text-xs">
                 <div className="py-3">
-                  <dt className="mb-1 text-[var(--color-muted)]" style={{ fontFamily: 'var(--font-order)' }}>
+                  <dt className="mb-1 text-[var(--color-muted)] font-order">
                     {t('deleteImpactAttachmentsLabel')}
                   </dt>
                   <dd className="space-y-1.5 text-[var(--color-primary)]">
@@ -563,7 +560,7 @@ export function DeleteEntryDialog({
                 </div>
 
                 <div className="py-3">
-                  <dt className="mb-1 text-[var(--color-muted)]" style={{ fontFamily: 'var(--font-order)' }}>
+                  <dt className="mb-1 text-[var(--color-muted)] font-order">
                     {t('deleteImpactReferencesLabel')}
                   </dt>
                   <dd className="space-y-1 text-[var(--color-primary)]">

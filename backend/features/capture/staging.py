@@ -1,8 +1,8 @@
 """Two-stage GUI-owned lossless attachment staging for the capture BFF.
 
 Stage 1 (this module): uploaded bytes are written **verbatim** to private
-OS-temp files via ``tempfile.mkstemp`` + raw ``os.write`` — never builtin
-``open``, never Pillow re-encoding, never recompression.  The original
+OS-temp files through ``backend.core.temp_io`` — never builtin ``open``,
+never Pillow re-encoding, never recompression.  The original
 basename's extension is sanitized and preserved as the temp-file suffix so
 the CLI's format detection still sees ``.jpg`` / ``.heic`` / ``.pdf`` …
 
@@ -19,6 +19,8 @@ import re
 import tempfile
 from dataclasses import dataclass
 from typing import Any, Iterable
+
+from backend.core.temp_io import write_private_temp_file
 
 #: Hard cap on a preserved extension so a hostile ``original_name`` cannot
 #: smuggle a giant suffix into the staged filename.
@@ -108,8 +110,8 @@ def stage_upload_bytes(
 ) -> StagedFile:
     """Write *raw_bytes* verbatim into a private per-upload temp subdir preserving filename.
 
-    Uses ``tempfile.mkdtemp(prefix="li-upload-")`` + ``os.open(O_CREAT|O_EXCL)`` +
-    ``os.write`` + ``os.close`` (never builtin ``open``) so:
+    Uses ``tempfile.mkdtemp(prefix="li-upload-")`` +
+    :func:`~backend.core.temp_io.write_private_temp_file` so:
     - bytes on disk are byte-exact (zero recompression / re-encoding),
     - concurrent uploads with identical basenames never collide, and
     - the CLI archives the file under its real sanitized original filename instead
@@ -120,18 +122,7 @@ def stage_upload_bytes(
     if staging_dir:
         os.makedirs(staging_dir, exist_ok=True)
     upload_subdir = tempfile.mkdtemp(prefix="li-upload-", dir=staging_dir)
-    staged_path = os.path.join(upload_subdir, staged_filename)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    if hasattr(os, "O_BINARY"):
-        flags |= os.O_BINARY
-    fd = os.open(staged_path, flags, 0o600)
-    try:
-        view = memoryview(raw_bytes)
-        while view:
-            written = os.write(fd, view)
-            view = view[written:]
-    finally:
-        os.close(fd)
+    staged_path = write_private_temp_file(upload_subdir, staged_filename, raw_bytes)
     return StagedFile(
         staged_path=staged_path,
         original_name=safe_name,

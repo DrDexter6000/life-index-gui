@@ -28,22 +28,12 @@ function createWrapper() {
   };
 }
 
-function mockFetchSuccess(data: unknown) {
-  return {
-    ok: true,
-    status: 200,
-    statusText: 'OK',
-    json: () => Promise.resolve({ ok: true, data, error: null }),
-  } as Response;
+function mockFetchEnvelope(envelope: unknown) {
+  return new Response(JSON.stringify(envelope), { status: 200, statusText: 'OK' });
 }
 
-function mockFetchEnvelope(envelope: unknown) {
-  return {
-    ok: true,
-    status: 200,
-    statusText: 'OK',
-    json: () => Promise.resolve(envelope),
-  } as Response;
+function mockFetchSuccess(data: unknown) {
+  return mockFetchEnvelope({ ok: true, data, error: null });
 }
 
 // ── Query key stability tests ─────────────────────────────────────────────
@@ -360,7 +350,7 @@ describe('useMaintenanceRepairApply', () => {
     expect(body.confirmed).toBe(true);
   });
 
-  it('rejects with APIClientError DRY_RUN_PROOF_REQUIRED when the backend rejects the proof', async () => {
+  it('rejects with ApiClientError DRY_RUN_PROOF_REQUIRED when the backend rejects the proof', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
       return mockFetchEnvelope({
         ok: false,
@@ -383,7 +373,7 @@ describe('useMaintenanceRepairApply', () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.error).toMatchObject({
       code: 'DRY_RUN_PROOF_REQUIRED',
-      name: 'APIClientError',
+      name: 'ApiClientError',
     });
     expect(result.current.data).toBeUndefined();
   });

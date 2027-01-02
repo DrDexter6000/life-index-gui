@@ -12,13 +12,7 @@ function mockFetchResponse(data: unknown, status = 200) {
         ? { code: 'TEST_ERROR', message: 'test error' }
         : null,
   };
-  return {
-    ok: envelope.ok,
-    status,
-    statusText: 'OK',
-    json: () => Promise.resolve(envelope),
-    text: () => Promise.resolve(JSON.stringify(envelope)),
-  } as Response;
+  return new Response(JSON.stringify(envelope), { status, statusText: 'OK' });
 }
 
 // ── API method tests ───────────────────────────────────────────────────────

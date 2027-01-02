@@ -1,0 +1,411 @@
+/* ==========
+   Motion — shared keyframes, animation utilities and motion primitives.
+   Route enter, async beams, skeleton, loom loader, cast-to-sea ritual and
+   the M1 beam-track marker.
+   ========== */
+
+/* ========== BIS Animation Keyframes ========== */
+@keyframes orb-breathe {
+  0%, 100% { opacity: 0.3; transform: scale(1); }
+  50% { opacity: 0.7; transform: scale(1.08); }
+}
+
+@keyframes memory-emerge {
+  0% { opacity: 0; transform: translateY(12px); }
+  12.5% { opacity: 0; transform: translateY(8px); }
+  31.25% { opacity: 0.45; transform: translateY(0); }
+  75% { opacity: 0.5; transform: translateY(-3px); }
+  87.5% { opacity: 0.3; transform: translateY(-6px); }
+  100% { opacity: 0; transform: translateY(-10px); }
+}
+
+@keyframes hero-welcome-reveal {
+  from { opacity: 0; transform: translateY(-18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes hero-prompt-reveal {
+  from { opacity: 0; }
+  to { opacity: 0.85; }
+}
+
+@keyframes hero-prompt-breathe {
+  0%, 100% { opacity: 0.85; }
+  50% { opacity: 0.32; }
+}
+
+/* ========== Breathing Animation Keyframes ========== */
+@keyframes glow-gold-breathe {
+  0% { transform: translate3d(0, 0, 0) scale(0.72); opacity: 0; }
+  16.1290% { transform: translate3d(0, 0, 0) scale(0.855); opacity: 0.78; }
+  25.8065% { transform: translate3d(0, 0, 0) scale(0.81); opacity: 0.38; }
+  35.4839% { transform: translate3d(0, 0, 0) scale(0.81); opacity: 0; }
+  38.7097% { transform: translate3d(0, 0, 0) scale(0.72); opacity: 0; }
+  51.6129% { transform: translate3d(0, 0, 0) scale(0.72); opacity: 0; }
+  61.2903% { transform: translate3d(0, 0, 0) scale(0.72); opacity: 0; }
+  70.9677% { transform: translate3d(0, 0, 0) scale(0.765); opacity: 0.52; }
+  77.4194% { transform: translate3d(0, 0, 0) scale(0.765); opacity: 0.38; }
+  83.8710% { transform: translate3d(0, 0, 0) scale(0.72); opacity: 0; }
+  93.5484% { transform: translate3d(0, 0, 0) scale(0.72); opacity: 0; }
+  100% { transform: translate3d(0, 0, 0) scale(0.72); opacity: 0; }
+}
+
+@keyframes glow-cyan-breathe {
+  0% { transform: translate3d(0, 0, 0) scale(0.81); opacity: 0; }
+  16.1290% { transform: translate3d(0, 0, 0) scale(0.81); opacity: 0; }
+  25.8065% { transform: translate3d(0, 0, 0) scale(0.81); opacity: 0; }
+  35.4839% { transform: translate3d(0, 0, 0) scale(0.81); opacity: 0.38; }
+  38.7097% { transform: translate3d(0, 0, 0) scale(0.72); opacity: 0.52; }
+  51.6129% { transform: translate3d(0, 0, 0) scale(0.63); opacity: 0; }
+  61.2903% { transform: translate3d(0, 0, 0) scale(0.63); opacity: 0; }
+  70.9677% { transform: translate3d(0, 0, 0) scale(0.63); opacity: 0; }
+  77.4194% { transform: translate3d(0, 0, 0) scale(0.72); opacity: 0; }
+  83.8710% { transform: translate3d(0, 0, 0) scale(0.63); opacity: 0.38; }
+  93.5484% { transform: translate3d(0, 0, 0) scale(0.45); opacity: 0; }
+  100% { transform: translate3d(0, 0, 0) scale(0.63); opacity: 0; }
+}
+
+@keyframes celestial-pulse {
+  0%, 100% { opacity: 0.6; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.05); }
+}
+
+/* First load: silent while quick, says so once it takes a moment. */
+.li-opening {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  color: var(--color-muted);
+  font-size: var(--text-label);
+  animation: fade-in 0.6s var(--ease-symmetric) 0.4s both;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@layer utilities {
+  .animate-breathe-gold {
+    animation: glow-gold-breathe 31s linear infinite;
+  }
+
+  .animate-breathe-cyan {
+    animation: glow-cyan-breathe 31s linear infinite;
+  }
+
+  .animate-celestial-pulse {
+    animation: celestial-pulse 2s ease-in-out infinite;
+  }
+
+  .animate-fade-in {
+    animation: fade-in 0.5s var(--ease-smooth) forwards;
+  }
+
+  .animate-orb-breathe {
+    animation: orb-breathe 6s ease-in-out infinite;
+  }
+
+  .animate-memory-emerge {
+    animation: memory-emerge 16s cubic-bezier(0.23, 1, 0.32, 1) forwards;
+  }
+
+  /* Memory fragment floating quote — clean text-shadow readability with zero dark box backing */
+  .memory-fragment {
+    position: relative;
+  }
+}
+
+@keyframes li-route-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.li-route-fade {
+  will-change: opacity;
+}
+
+/* Runs ONLY once Suspense resolves and the route page actually mounts — guaranteeing
+   smooth 620ms fade-in on initial load, first lazy visit, and cached route switches. */
+.li-route-enter {
+  animation: li-route-enter 620ms cubic-bezier(0.42, 0, 0.25, 1) both;
+  will-change: opacity;
+}
+
+/* Motion Prompt #069 · MIT License (c) 2026 Shohei Ohtaki · showheyohtaki.github.io/motion-prompt/#069
+   Subtle warm-gold skeleton shimmer (pure compositor transform). */
+.li-skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.055);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .li-skeleton-shimmer::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 231, 146, 0.14), transparent);
+    transform: translateX(-100%);
+    animation: li-skel-sweep 900ms linear infinite;
+  }
+}
+
+@keyframes li-skel-sweep {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* Motion Prompt #160 · MIT License (c) 2026 Shohei Ohtaki · showheyohtaki.github.io/motion-prompt/#160
+   Unified async primary action button: crisp tactile press compression +
+   constant-geometry bottom golden progress beam on pending/success (pure compositor). */
+.li-action-btn {
+  position: relative;
+  overflow: hidden;
+  transition:
+    background-color 260ms var(--ease-glide),
+    border-color 260ms var(--ease-glide),
+    color 260ms var(--ease-glide),
+    opacity 260ms var(--ease-glide),
+    transform 160ms var(--ease-glide);
+}
+
+.li-action-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.li-action-btn::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(90deg, transparent, var(--color-gold), transparent);
+  transform: translateX(-100%);
+  transition: opacity 240ms var(--ease-symmetric);
+}
+
+.li-action-btn[data-action-state='pending']:disabled {
+  opacity: 0.82;
+}
+
+.li-action-btn[data-action-state='pending']::after {
+  opacity: 0.92;
+  transform: translateX(0);
+}
+
+.li-action-btn[data-action-state='success']::after {
+  opacity: 0.85;
+  transform: translateX(0);
+  background: linear-gradient(90deg, rgba(255, 231, 146, 0.25), var(--color-gold), rgba(255, 231, 146, 0.25));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .li-action-btn[data-action-state='pending']::after {
+    width: 48%;
+    right: auto;
+    animation: li-action-beam 1100ms var(--ease-glide) infinite;
+  }
+}
+
+@keyframes li-action-beam {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(225%);
+  }
+}
+
+/* L2 Luminous Loom Thread: sister primitive of M1 Beam Track replacing legacy spinning-planet loader globally.
+   180ms silent grace period before opacity fade-in prevents 1-frame flicker on fast local queries,
+   ensuring clean division of labor with silent route switches and fixed-grid calendar skeletons. */
+@keyframes li-loader-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.li-loom-loader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.85rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .li-loom-loader {
+    animation: li-loader-reveal 220ms var(--ease-symmetric) 180ms both;
+  }
+}
+
+.li-loom-rails {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.li-loom-track {
+  position: relative;
+  height: 2px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.li-loom-track--sm { width: 5.5rem; }
+.li-loom-track--md { width: 9.25rem; }
+.li-loom-track--lg { width: 13rem; }
+
+.li-loom-shuttle {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 44%;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 231, 146, 0.55) 28%,
+    var(--color-gold) 55%,
+    rgba(133, 255, 242, 0.72) 82%,
+    transparent
+  );
+  transform: translateX(65%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .li-loom-shuttle {
+    transform: translateX(-115%);
+    animation: li-loom-glide 1350ms var(--ease-glide) infinite;
+  }
+}
+
+.li-loom-echo {
+  margin-top: 0.45rem;
+  height: 1px;
+  width: 52%;
+  background: linear-gradient(90deg, transparent, rgba(255, 231, 146, 0.24), transparent);
+  opacity: 0.72;
+}
+
+@keyframes li-loom-glide {
+  0% {
+    transform: translateX(-115%);
+  }
+  100% {
+    transform: translateX(235%);
+  }
+}
+
+/* ========== Cast to Sea Ritual Animation ========== */
+
+/* Button border light flow - cyan along edge */
+@keyframes border-light-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes border-light-glow {
+  0%, 100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Input area micro shrink on cast */
+@keyframes content-seal {
+  0% {
+    transform: scale(1);
+  }
+  100% {
+    transform: scale(0.98);
+  }
+}
+
+/* Utility classes for ritual animation */
+.bottle-input-area.ritual-input-active {
+  position: relative;
+}
+
+.bottle-input-area.ritual-input-active::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 26px;
+  padding: 2px;
+  background: linear-gradient(90deg,
+    rgba(255, 231, 146, 0) 0%,
+    rgba(255, 231, 146, 0.9) 25%,
+    rgba(255, 231, 146, 0.9) 50%,
+    rgba(255, 231, 146, 0.9) 75%,
+    rgba(255, 231, 146, 0) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 1;
+  animation: border-light-flow 1.2s linear forwards;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.ritual-content-seal {
+  animation: content-seal 0.4s cubic-bezier(0.23, 1, 0.32, 1) forwards;
+}
+
+/* ========== M1 Star-Loom Beam Track: flat game-UI sliding marker ==========
+   Motion Prompt #060 · MIT License (c) 2026 Shohei Ohtaki · showheyohtaki.github.io/motion-prompt/#060
+   Pure flat amber-gold luminous pill with velocity stretch and a 2px focused golden rail. */
+.star-beam-pill {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.star-beam-surface {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--pill-tint, rgba(255, 231, 146, 0.1));
+  border: 1px solid rgba(255, 231, 146, 0.34);
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.star-beam-rail {
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  bottom: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 231, 146, 0.85) 22%,
+    rgba(255, 246, 208, 0.98) 50%,
+    rgba(255, 231, 146, 0.85) 78%,
+    transparent
+  );
+  box-shadow: 0 0 10px rgba(255, 231, 146, 0.65);
+}

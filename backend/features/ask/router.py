@@ -13,15 +13,22 @@ import asyncio
 import json
 import os
 from contextlib import suppress
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Literal
+from urllib.parse import unquote
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.config import resolve_host_agent_url
-from backend.core.security import is_remote_ai_disabled, is_remote_listener_mode
+from backend.core.security import (
+    RoutePosture,
+    apply_router_posture,
+    is_remote_ai_disabled,
+    is_remote_listener_mode,
+    route_posture,
+)
 from backend.models.response import APIResponse
 
 router = APIRouter(prefix="/ask", tags=["ask"])
@@ -57,6 +64,38 @@ class OrbitConfigRelayRequest(BaseModel):
     api_key: str | None = None
     clear_api_key: bool = False
     reasoning_effort: str = "default"
+
+
+class AskHealthData(BaseModel):
+    """Ask relay connection status: a bare payload WITHOUT the API envelope."""
+
+    state: Literal["ready", "not_configured", "configured_unreachable", "disabled_on_channel"]
+    configured: bool
+    ready: bool
+    reason: str = Field(default_factory=str)
+    runtime: Any = None
+
+
+class OrbitCompanionConfig(BaseModel):
+    """Non-secret Orbit companion provider config, relayed verbatim."""
+
+    model_config = ConfigDict(extra="allow")
+
+    provider: str
+    model: str
+    base_url: str
+    api_key_set: bool
+    provider_configured: bool
+    reasoning_effort: str = Field(default_factory=str)
+    config_path: str = Field(default_factory=str)
+
+
+class OrbitResetData(BaseModel):
+    """Result of clearing Orbit's in-memory conversations, relayed verbatim."""
+
+    model_config = ConfigDict(extra="allow")
+
+    cleared: bool | int = Field(default_factory=bool)
 
 
 def get_ask_agent_url() -> str | None:
@@ -98,12 +137,31 @@ def _error(status_code: int, code: str, message: str) -> JSONResponse:
     )
 
 
-def _sse_error_frame(code: str, message: str) -> str:
-    text = json.dumps({"code": code, "message": message}, ensure_ascii=False)
+def _sse_error_frame(code: str, message: str, *, source: str = "transport") -> str:
+    text = json.dumps({"code": code, "message": message, "source": source}, ensure_ascii=False)
     return f"event: error\ndata: {text}\n\n"
 
 
-@router.get("/health")
+def _resolve_target_host_url(
+    expected_host_agent_url: str | None,
+) -> tuple[str | None, JSONResponse | None]:
+    """Resolve the active host URL and reject stale requests targeting another host."""
+    url = get_ask_agent_url()
+    if url is None:
+        return None, _error(503, "HOST_AGENT_NOT_CONFIGURED", "Host Agent 未配置。")
+    if expected_host_agent_url is not None and expected_host_agent_url.strip():
+        raw_expected = expected_host_agent_url.strip().rstrip("/")
+        decoded_expected = unquote(raw_expected).strip().rstrip("/")
+        if raw_expected != url and decoded_expected != url:
+            return None, _error(
+                409,
+                "HOST_AGENT_CHANGED",
+                "Host Agent 地址已变更，请刷新后重试。",
+            )
+    return url, None
+
+
+@router.get("/health", response_model=AskHealthData, response_model_exclude_unset=True)
 async def ask_health() -> dict[str, Any]:
     """Three-state connection status (+channel-disabled) for the ask relay."""
     if is_remote_listener_mode() and is_remote_ai_disabled():
@@ -162,14 +220,17 @@ async def ask_health() -> dict[str, Any]:
     }
 
 
-@router.get("/orbit-config")
-async def get_orbit_config_relay() -> JSONResponse:
+@router.get("/orbit-config", response_model=APIResponse[OrbitCompanionConfig])
+@route_posture(RoutePosture.LOCAL_ONLY_CONTROL)
+async def get_orbit_config_relay(
+    x_expected_host_agent_url: str | None = Header(default=None, alias="X-Expected-Host-Agent-Url"),
+) -> JSONResponse:
     """Desktop-only relay to fetch non-secret Orbit companion provider config."""
     if is_remote_listener_mode():
         return _error(403, "PUBLIC_LINK_AUTH_BLOCKED", "远程模式下不可读取或修改 Orbit 模型配置。")
-    url = get_ask_agent_url()
-    if url is None:
-        return _error(503, "HOST_AGENT_NOT_CONFIGURED", "Host Agent 未配置。")
+    url, error_resp = _resolve_target_host_url(x_expected_host_agent_url)
+    if error_resp is not None or url is None:
+        return error_resp or _error(503, "HOST_AGENT_NOT_CONFIGURED", "Host Agent 未配置。")
     try:
         async with _create_async_client(timeout=HEALTH_PROBE_TIMEOUT_SECONDS) as client:
             resp = await client.get(f"{url}/config")
@@ -184,14 +245,17 @@ async def get_orbit_config_relay() -> JSONResponse:
     return JSONResponse(status_code=200, content=APIResponse.success(payload).model_dump())
 
 
-@router.post("/orbit-reset")
-async def reset_orbit_conversations_relay() -> JSONResponse:
+@router.post("/orbit-reset", response_model=APIResponse[OrbitResetData])
+@route_posture(RoutePosture.LOCAL_ONLY_CONTROL)
+async def reset_orbit_conversations_relay(
+    x_expected_host_agent_url: str | None = Header(default=None, alias="X-Expected-Host-Agent-Url"),
+) -> JSONResponse:
     """Desktop-only relay to clear Orbit companion's in-memory conversation sessions."""
     if is_remote_listener_mode():
         return _error(403, "PUBLIC_LINK_AUTH_BLOCKED", "远程模式下不可重置 Orbit 对话状态。")
-    url = get_ask_agent_url()
-    if url is None:
-        return _error(503, "HOST_AGENT_NOT_CONFIGURED", "Host Agent 未配置。")
+    url, error_resp = _resolve_target_host_url(x_expected_host_agent_url)
+    if error_resp is not None or url is None:
+        return error_resp or _error(503, "HOST_AGENT_NOT_CONFIGURED", "Host Agent 未配置。")
     try:
         async with _create_async_client(timeout=HEALTH_PROBE_TIMEOUT_SECONDS) as client:
             resp = await client.post(f"{url}/conversations/reset")
@@ -206,14 +270,18 @@ async def reset_orbit_conversations_relay() -> JSONResponse:
     return JSONResponse(status_code=200, content=APIResponse.success(payload).model_dump())
 
 
-@router.put("/orbit-config")
-async def put_orbit_config_relay(body: OrbitConfigRelayRequest) -> JSONResponse:
+@router.put("/orbit-config", response_model=APIResponse[OrbitCompanionConfig])
+@route_posture(RoutePosture.LOCAL_ONLY_CONTROL)
+async def put_orbit_config_relay(
+    body: OrbitConfigRelayRequest,
+    x_expected_host_agent_url: str | None = Header(default=None, alias="X-Expected-Host-Agent-Url"),
+) -> JSONResponse:
     """Desktop-only relay to persist & hot-reload Orbit companion provider config."""
     if is_remote_listener_mode():
         return _error(403, "PUBLIC_LINK_AUTH_BLOCKED", "远程模式下不可修改 Orbit 模型配置。")
-    url = get_ask_agent_url()
-    if url is None:
-        return _error(503, "HOST_AGENT_NOT_CONFIGURED", "Host Agent 未配置。")
+    url, error_resp = _resolve_target_host_url(x_expected_host_agent_url)
+    if error_resp is not None or url is None:
+        return error_resp or _error(503, "HOST_AGENT_NOT_CONFIGURED", "Host Agent 未配置。")
     try:
         async with _create_async_client(timeout=HEALTH_PROBE_TIMEOUT_SECONDS) as client:
             resp = await client.put(
@@ -300,3 +368,6 @@ async def _relay_upstream_frames(upstream: httpx.Response, request: Request) -> 
             pending.cancel()
             with suppress(BaseException):
                 await pending
+
+
+apply_router_posture(router, RoutePosture.AI_REMOTE)

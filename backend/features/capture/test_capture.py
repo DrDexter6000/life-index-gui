@@ -34,9 +34,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.core.errors import CLIError
+from backend.core.host_paths import is_host_absolute_path
 from backend.features.capture import router as capture_router
 from backend.features.capture.router import (
-    _is_host_absolute_path,
     _normalize_archive_rel_path,
     get_cli_runner,
 )
@@ -710,6 +710,45 @@ def test_fragment_description_list_shorter_than_files_is_tolerated() -> None:
         _unlink_quiet(attachment["source_path"])
 
 
+def _post_fragment(cli_response: dict[str, Any]) -> dict[str, Any]:
+    response = _client(RecordingRunner([cli_response])).post(
+        "/api/v1/fragments",
+        data={
+            "text": "hello world",
+            "expressed_at": "2026-12-21T10:00:00+08:00",
+            "date": "2026-12-21",
+            "source_channel": "gui",
+            "source_message_id": "msg-1",
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
+
+
+def test_fragment_keeps_additive_cli_fields_without_host_paths() -> None:
+    user_text = r"备份脚本放在 D:\tools\backup.ps1"
+    data = _post_fragment(
+        {
+            **FRAGMENT_OK,
+            "stored_text": user_text,
+            "additive_field": {"kept": [1, None]},
+            "additive_path": r"D:\li\Fragments\2026\x.md",
+            "additive_log": [{"path": r"D:\li\Journals\2026\12\a.md"}],
+        }
+    )
+    assert data["additive_field"] == {"kept": [1, None]}
+    assert data["additive_path"] == "<redacted-path>"
+    assert data["additive_log"] == [{"path": "Journals/2026/12/a.md"}]
+    # The user's own words are never rewritten by the additive-field scrub.
+    assert data["stored_text"] == user_text
+
+
+def test_fragment_off_contract_cli_values_never_turn_a_committed_write_into_500() -> None:
+    data = _post_fragment({**FRAGMENT_OK, "id": 7, "warnings": "disk nearly full"})
+    assert data["id"] == 7
+    assert data["warnings"] == "disk nearly full"
+
+
 # ── POST /api/v1/journals ─────────────────────────────────────────────────
 
 JOURNAL_OK = {
@@ -804,6 +843,47 @@ def test_journal_save_first_fields_preserved_verbatim() -> None:
     assert data["confirmation"] == {"kind": "related_entries"}
     assert data["confirmation_message"] == "Pick related entries to link"
     assert data["related_candidates"] == confirmation_payload["related_candidates"]
+
+
+def test_journal_keeps_additive_cli_fields_without_host_paths() -> None:
+    runner = RecordingRunner(
+        [
+            {
+                **JOURNAL_OK,
+                "additive_field": {"kept": [1, None]},
+                "updated_indices": [r"D:\li\Journals\2026\12\index_2026-12.md"],
+                # A route-owned key always wins over the raw CLI value.
+                "retained_attachment_count": 99,
+            }
+        ]
+    )
+    response = _client(runner).post("/api/v1/journals", data=_journal_form())
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["additive_field"] == {"kept": [1, None]}
+    assert data["updated_indices"] == ["Journals/2026/12/index_2026-12.md"]
+    assert data["retained_attachment_count"] == 0
+
+
+def test_journal_off_contract_cli_values_never_turn_a_committed_write_into_500() -> None:
+    runner = RecordingRunner(
+        [{**JOURNAL_OK, "needs_confirmation": "maybe", "related_candidates": {}}]
+    )
+    response = _client(runner).post("/api/v1/journals", data=_journal_form())
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["needs_confirmation"] == "maybe"
+    assert data["related_candidates"] == {}
+
+
+def test_journal_malformed_file_uri_in_additive_warnings_never_turns_write_into_500() -> None:
+    runner = RecordingRunner(
+        [{**JOURNAL_OK, "warnings": ["Unknown topic 'file://[' ignored"]}]
+    )
+    response = _client(runner).post("/api/v1/journals", data=_journal_form())
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["warnings"] == ["Unknown topic '<redacted-path>' ignored"]
 
 
 def test_journal_partial_attachment_failure_cleans_only_succeeded() -> None:
@@ -1319,7 +1399,7 @@ def test_create_journal_normalizes_related_candidates_and_scrubs_host_paths() ->
     for cand in candidates:
         if "path" in cand:
             assert not cand["path"].startswith("/")
-            assert not _is_host_absolute_path(cand["path"])
+            assert not is_host_absolute_path(cand["path"])
 
 
 def test_confirm_journal_normalizes_host_related_entries_before_cli() -> None:

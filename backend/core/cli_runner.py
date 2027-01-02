@@ -29,8 +29,8 @@ Every ``life-index`` invocation from the v1.0 backend goes through
   original ``cmd[0]`` on the first attempt so tests can observe exactly
   ``["life-index", ...]``.
 
-- **Payload files** are written UTF-8 **without BOM** via raw
-  ``os.open``-level primitives (``tempfile.mkstemp`` + ``os.write``), never
+- **Payload files** are written UTF-8 **without BOM** via raw descriptor
+  primitives (``tempfile.mkstemp`` + ``os.write``), never
   builtin ``open`` — the bytes on disk are exactly
   ``json.dumps(...).encode("utf-8")`` and the AST boundary gate's
   no-direct-file-access rule holds.
@@ -40,6 +40,21 @@ Every ``life-index`` invocation from the v1.0 backend goes through
   environment already set it, so CLI stdout carrying user text (Chinese
   ``stored_text``, snippets) is never decoded through a legacy Windows ANSI
   code page.
+
+- **CLI compatibility gate**: every read/write helper first runs a
+  single-flight, positive-TTL ``version --json`` probe
+  (:meth:`CLIRunner._ensure_cli_compatible`) and refuses to spawn any data
+  command on a CLI below ``MIN_CLI_REPO_VERSION`` — the pre-execution
+  compatibility check that used to live in the retired adapter now guards
+  the one execution boundary, uniformly for reads, media, diagnostics and
+  writes.
+
+- **Diagnostic reads** (:func:`run_diagnostic_json`): commands like
+  ``verify`` / ``index --check`` / ``maintenance`` deliberately exit
+  non-zero when they found issues — the structured stdout envelope survives
+  that exit, anything else degrades to an explicit caller-supplied fallback
+  envelope (never ``{}``), and returned envelopes are host-path-scrubbed
+  (relative archive locators kept).
 """
 
 from __future__ import annotations
@@ -54,11 +69,16 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from backend import config
+from backend.core.commands.system import version_args
+from backend.core.contracts import MIN_CLI_REPO_VERSION, is_version_at_least, parse_semver
 from backend.core.errors import CLIError, extract_cli_error_envelope
+from backend.core.presentation import scrub_host_paths
+from backend.core.temp_io import read_executable_shim_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +89,59 @@ _WRITE_LOCK = asyncio.Lock()
 #: Caps concurrent media byte reads so a burst of image previews cannot
 #: exhaust subprocess / file-handle capacity.
 _MEDIA_READ_CONCURRENCY = asyncio.Semaphore(4)
+
+# ── CLI compatibility gate state ──────────────────────────────────────────
+
+#: Positive-only result cache: command -> monotonic time of the last
+#: successful version probe (300s TTL).  Failed / incompatible / unparseable
+#: probes are NEVER cached, so upgrading the CLI unblocks the very next
+#: request without waiting out a TTL.
+_COMPAT_OK_TTL_SECONDS = 300.0
+_compat_ok_at: dict[str, float] = {}
+
+#: In-flight single-flight version probes, keyed by command.  A task is only
+#: awaited when it was created on the currently running loop (pytest-asyncio
+#: rotates loops; awaiting a foreign loop's task raises).
+_compat_probes: dict[str, asyncio.Task[None]] = {}
+
+
+def clear_compatibility_cache() -> None:
+    """Drop every cached positive CLI compatibility result (test helper)."""
+    _compat_ok_at.clear()
+
+
+def mark_cli_compatible(command: str) -> None:
+    """Warm the positive compatibility cache for *command*.
+
+    Used by the startup handshake (a successful ``version`` probe primes the
+    gate so the first data command needs no second probe) and by unit tests.
+    """
+    _compat_ok_at[command] = time.monotonic()
+
+
+def invalidate_cli_compatibility(command: str) -> None:
+    """Revoke any cached positive compatibility verdict for *command*.
+
+    Called whenever a newer handshake or version probe observes an
+    incompatible, unparseable, or unavailable CLI so an already-warmed cache
+    cannot outlive a CLI downgrade inside the same backend process.
+    """
+    _compat_ok_at.pop(command, None)
+
+
+def _is_gate_exempt(args: list[str]) -> bool:
+    """True only for exact handshake / capability probe shapes.
+
+    Restricts exemption to the exact known probe commands so a user-controlled
+    argument value like ``--query -h`` can never bypass the compatibility gate.
+    """
+    return args in (
+        ["version"],
+        ["version", "--json"],
+        ["health"],
+        ["health", "--json"],
+        ["journal", "--help"],
+    )
 
 #: Prevents transient cmd.exe console window flashes when backend runs headless on Windows.
 _WINDOWS_NO_WINDOW_KWARGS: dict[str, Any] = (
@@ -90,20 +163,16 @@ def unwrap_windows_cmd_shim(executable: str) -> str:
     ``"<target>.exe" %*`` shims invokes the real executable directly without
     ``cmd.exe``.
 
-    Uses raw ``os.open``/``os.read``/``os.stat`` (never builtin ``open`` or
-    ``Path.exists``) to stay compliant with the L1 AST boundary gate, and
+    Reads the shim through :func:`~backend.core.temp_io.read_executable_shim_bytes`
+    and uses ``os.stat`` (never builtin ``open`` or ``Path.exists``) to stay
+    compliant with the L1 AST boundary gate, and
     returns *executable* unchanged if the file is missing, multi-line, or not
     a plain forwarding shim.
     """
     if os.name != "nt" or not executable.lower().endswith((".cmd", ".bat")):
         return executable
-    try:
-        fd = os.open(executable, os.O_RDONLY)
-        try:
-            raw = os.read(fd, 4096)
-        finally:
-            os.close(fd)
-    except OSError:
+    raw = read_executable_shim_bytes(executable)
+    if raw is None:
         return executable
 
     active_lines: list[str] = []
@@ -302,6 +371,85 @@ class CLIRunner:
         #: Longer budget for cold-start version/health probes.
         self.health_timeout = health_timeout
 
+    # ── CLI compatibility gate ────────────────────────────────────────────
+
+    async def _ensure_cli_compatible(self, args: list[str]) -> None:
+        """Refuse to spawn *args* on a CLI below the repo-version floor.
+
+        Single execution-boundary compatibility gate shared by every read,
+        media, diagnostic and write helper: a cached positive verdict (300s
+        TTL, keyed by :attr:`command`) passes immediately; otherwise one
+        single-flight ``version --json`` probe decides for all concurrent
+        callers.  Incompatible or unparseable versions raise
+        ``CLI_VERSION_UNSUPPORTED`` / ``CLI_VERSION_INVALID`` before the
+        target command spawns; failures are never cached, so a CLI upgrade
+        unblocks the next request.
+        """
+        if _is_gate_exempt(args):
+            return
+        ok_at = _compat_ok_at.get(self.command)
+        if ok_at is not None and time.monotonic() - ok_at < _COMPAT_OK_TTL_SECONDS:
+            return
+        loop = asyncio.get_running_loop()
+        in_flight = _compat_probes.get(self.command)
+        if in_flight is not None and not in_flight.done() and in_flight.get_loop() is loop:
+            await asyncio.shield(in_flight)
+            return
+        probe = loop.create_task(self._run_version_compatibility_probe())
+        _compat_probes[self.command] = probe
+
+        def _cleanup_probe(done_task: asyncio.Task[None], cmd_key: str = self.command) -> None:
+            if _compat_probes.get(cmd_key) is done_task:
+                _compat_probes.pop(cmd_key, None)
+            # Consume unretrieved exceptions when every waiter cancelled early.
+            if not done_task.cancelled():
+                done_task.exception()
+
+        probe.add_done_callback(_cleanup_probe)
+        await asyncio.shield(probe)
+
+    async def _run_version_compatibility_probe(self) -> None:
+        """Probe ``version --json`` once; cache success for the TTL only.
+
+        Any failure revokes prior positive verdicts for :attr:`command` and
+        strips ``version`` stdout from the raised :class:`CLIError` so
+        downstream diagnostic helpers never mistake ``version`` output for a
+        target command's envelope.
+        """
+        try:
+            payload = await self.run_json(version_args(), timeout=self.health_timeout)
+        except CLIError as exc:
+            invalidate_cli_compatibility(self.command)
+            raise CLIError(
+                exc.returncode,
+                exc.stderr,
+                "",
+                code=exc.code,
+                details=exc.details,
+            ) from exc
+        manifest = payload.get("bootstrap_manifest")
+        manifest_data = manifest if isinstance(manifest, dict) else {}
+        package_version = payload.get("package_version") or payload.get("version")
+        repo_version = manifest_data.get("repo_version") or payload.get("repo_version")
+        reported = repo_version or package_version
+        if is_version_at_least(reported, MIN_CLI_REPO_VERSION):
+            mark_cli_compatible(self.command)
+            return
+        invalidate_cli_compatibility(self.command)
+        if reported and parse_semver(reported) is not None:
+            code = "CLI_VERSION_UNSUPPORTED"
+            guidance = (
+                f"Life Index CLI 版本过低（{reported}），"
+                f"GUI 需要 CLI {MIN_CLI_REPO_VERSION} 或更新版本，请先升级 CLI。"
+            )
+        else:
+            code = "CLI_VERSION_INVALID"
+            guidance = (
+                f"无法识别 Life Index CLI 版本（{reported or '未知'}），"
+                f"GUI 需要 CLI {MIN_CLI_REPO_VERSION} 或更新版本，请先升级 CLI。"
+            )
+        raise CLIError(-2, guidance, "", code=code)
+
     # ── read paths: hard kill on timeout ──────────────────────────────────
 
     async def run_json(
@@ -311,6 +459,7 @@ class CLIRunner:
         timeout: float | None = None,
     ) -> dict[str, Any]:
         """Run a read-only CLI command and parse its stdout JSON object."""
+        await self._ensure_cli_compatible(args)
         effective_timeout = timeout if timeout is not None else self.timeout
         cmd = [*shlex.split(self.command), *args]
         logger.info("CLI: %s", redact_args_for_log(cmd))
@@ -352,6 +501,7 @@ class CLIRunner:
 
         Concurrency is capped by :data:`_MEDIA_READ_CONCURRENCY`.
         """
+        await self._ensure_cli_compatible(args)
         effective_timeout = timeout if timeout is not None else self.timeout
         cmd = [*shlex.split(self.command), *args]
         logger.info("CLI: %s", redact_args_for_log(cmd))
@@ -384,6 +534,7 @@ class CLIRunner:
         takes longer than ``soft_timeout``, we log a warning and keep waiting
         until the process finishes committing cleanly on disk.
         """
+        await self._ensure_cli_compatible(args)
         async with _current_write_lock():
             if precheck is not None:
                 await precheck()
@@ -415,6 +566,7 @@ class CLIRunner:
         lock (never killing on timeout), and removes the temp file in a
         ``finally`` block even when the CLI fails.
         """
+        await self._ensure_cli_compatible(base_args)
         async with _current_write_lock():
             data_file = write_utf8_no_bom_tempfile(payload)
             try:
@@ -589,10 +741,72 @@ def _cli_error(returncode: int, stdout: str, stderr: str) -> CLIError:
     return CLIError(returncode, stderr, stdout, code=code, details=details)
 
 
+# ── diagnostic reads: non-zero exit still carries the envelope ────────────
+
+
+def cli_envelope_or_fallback(payload: object, fallback: dict[str, Any]) -> dict[str, Any]:
+    """Return *payload* only when it is a non-empty JSON object, else *fallback*.
+
+    Fail-closed: an empty object, a non-object JSON value (list, null, number,
+    string) or ``None`` (nothing parsed) can never be mistaken for a CLI
+    envelope — they all degrade to the explicit failure envelope instead.
+    """
+    return payload if isinstance(payload, dict) and payload else fallback
+
+
+def safe_json_stdout(exc: CLIError, fallback: dict[str, Any]) -> dict[str, Any]:
+    """Parse JSON from CLIError stdout; return *fallback* unless it is a JSON object.
+
+    A timeout (empty stdout), a crash or a stderr-only exit carries no payload
+    on stdout, so the structured ``fallback`` is returned — never ``{}``.
+    """
+    stdout = exc.stdout or ""
+    try:
+        payload = json.loads(stdout) if stdout.strip() else None
+    except ValueError:
+        payload = None
+    return cli_envelope_or_fallback(payload, fallback)
+
+
+async def run_diagnostic_json(
+    runner: Any,
+    args: list[str],
+    fallback: dict[str, Any],
+    *,
+    timeout: float | None = None,
+) -> dict[str, Any]:
+    """Run a read-only diagnostic command and return its scrubbed JSON envelope.
+
+    The diagnostic commands (``verify --json``, ``index --check --json``,
+    ``maintenance audit/plan/repair …``, ``health --data-audit --json``)
+    deliberately exit non-zero when they found issues: their stdout still
+    carries the JSON diagnostic envelope, so a non-zero exit is parsed from
+    :attr:`CLIError.stdout` instead of discarding it.  Anything without a
+    usable JSON object degrades to the explicit structured *fallback*
+    envelope — never ``{}``.  Returned envelopes are host-path-scrubbed with
+    relative archive locators preserved (``drop_path_keys=False``).
+    """
+    try:
+        payload = await runner.run_json(args, timeout=timeout)
+    except CLIError as exc:
+        return scrub_host_paths(safe_json_stdout(exc, fallback), drop_path_keys=False)
+    except OSError:
+        return fallback
+    return scrub_host_paths(
+        cli_envelope_or_fallback(payload, fallback), drop_path_keys=False
+    )
+
+
 __all__ = [
     "CLIRunner",
     "build_cli_subprocess_env",
+    "cli_envelope_or_fallback",
+    "clear_compatibility_cache",
+    "invalidate_cli_compatibility",
+    "mark_cli_compatible",
     "redact_args_for_log",
+    "run_diagnostic_json",
+    "safe_json_stdout",
     "unwrap_windows_cmd_shim",
     "write_utf8_no_bom_tempfile",
 ]

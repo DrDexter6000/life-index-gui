@@ -29,12 +29,18 @@ import { isValidMaintenanceAudit } from '@/lib/schemas';
 
 type HealthState = 'healthy' | 'attention' | 'degraded' | 'unavailable' | 'loading' | 'error';
 
+/**
+ * Whitelist classifier: only an explicit healthy handshake may read as
+ * healthy. Anything unknown, incompatible, unhealthy or unavailable degrades
+ * loudly — the page must never show "all good" on a fail-closed payload.
+ */
 function classifyHealth(data: HealthResponse | undefined, isError: boolean): HealthState {
   if (isError) return 'error';
   if (!data) return 'loading';
-  if (!data.cli_available) return 'unavailable';
-  if (data.status === 'degraded') return 'degraded';
-  return 'healthy';
+  if (!data.cli_available || data.status === 'unavailable') return 'unavailable';
+  if (data.compatible === false || data.status === 'incompatible') return 'degraded';
+  if (data.status === 'ok' || data.status === 'healthy') return 'healthy';
+  return 'degraded';
 }
 
 const STATUS_ICON: Record<HealthState, string> = {

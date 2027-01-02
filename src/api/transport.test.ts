@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TextDecoder as NodeTextDecoder } from 'node:util';
-import { ApiClientError, apiRequest } from './generated';
-import { buildMediaFileUrl, isMediaFileUrl, postMultipart, streamAskSse } from './transport';
-import type { AskSseEvent } from './transport';
+import { ApiClientError, apiRequest, getAskHealth } from './generated';
+import {
+  buildMediaFileUrl,
+  isMediaFileUrl,
+  postMultipart,
+  readSseEvents,
+} from './transport';
 
 // jsdom may not provide TextDecoder; the Node implementation is a drop-in.
 if (typeof globalThis.TextDecoder === 'undefined') {
@@ -22,216 +26,11 @@ function jsonResponse(status: number, body: unknown, statusText = ''): Response 
   } as unknown as Response;
 }
 
-/** Response whose body streams the given chunks through a fake reader. */
-function sseResponse(chunks: string[]): Response {
-  const encoder = new TextEncoder();
-  const queue = chunks.map((chunk) => encoder.encode(chunk));
-  const reader = {
-    read: async () => {
-      const next = queue.shift();
-      if (next === undefined) return { done: true, value: undefined } as const;
-      return { done: false, value: next } as const;
-    },
-    cancel: async () => {},
-    releaseLock: () => {},
-  };
-  return {
-    ok: true,
-    status: 200,
-    statusText: 'OK',
-    body: { getReader: () => reader },
-  } as unknown as Response;
-}
-
 function asFetch(mock: ReturnType<typeof vi.fn>): typeof fetch {
   return mock as unknown as typeof fetch;
 }
 
 const abortError = () => new DOMException('The operation was aborted.', 'AbortError');
-
-// ── streamAskSse ───────────────────────────────────────────────────────────
-
-describe('streamAskSse', () => {
-  it('POSTs JSON with Accept: text/event-stream and same-origin credentials', async () => {
-    const fetchImpl = vi.fn(async () => sseResponse(['data: {}\n\n']));
-    await streamAskSse({ query: '  今天写了什么  ' }, { onEvent: () => {} }, {
-      fetchImpl: asFetch(fetchImpl),
-    });
-    expect(fetchImpl).toHaveBeenCalledOnce();
-    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('/api/ask/stream');
-    expect(init.method).toBe('POST');
-    expect(init.credentials).toBe('same-origin');
-    expect(init.headers).toMatchObject({
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-    });
-    expect(init.body).toBe(JSON.stringify({ query: '  今天写了什么  ' }));
-  });
-
-  it('parses frames split across arbitrary chunk boundaries', async () => {
-    const fetchImpl = vi.fn(async () =>
-      sseResponse([
-        'event: delta\ndata: {"tex',
-        't": "你"}\n\ndata: {"b":2}\n\nevent: done\ndata',
-        ': null\n\n',
-      ]),
-    );
-    const events: AskSseEvent[] = [];
-    await streamAskSse({ query: 'q' }, { onEvent: (eventType, data) => events.push({ type: eventType, data }) }, {
-      fetchImpl: asFetch(fetchImpl),
-    });
-    expect(events).toEqual([
-      { type: 'delta', data: { text: '你' } },
-      { type: 'message', data: { b: 2 } }, // no event field -> default "message"
-      { type: 'done', data: null },
-    ]);
-  });
-
-  it('ignores ": ping" comment heartbeats', async () => {
-    const fetchImpl = vi.fn(async () =>
-      sseResponse([': ping\n\n', 'event: token\ndata: "hi"\n\n: ping\n\nevent: done\ndata: {}\n\n']),
-    );
-    const events: AskSseEvent[] = [];
-    await streamAskSse({ query: 'q' }, { onEvent: (eventType, data) => events.push({ type: eventType, data }) }, {
-      fetchImpl: asFetch(fetchImpl),
-    });
-    expect(events).toEqual([
-      { type: 'token', data: 'hi' },
-      { type: 'done', data: {} },
-    ]);
-  });
-
-  it('joins multi-line data fields with newlines before JSON parsing', async () => {
-    const fetchImpl = vi.fn(async () =>
-      sseResponse(['event: patch\ndata: {"parts":\ndata: [1,\ndata: 2]}\n\n']),
-    );
-    const events: AskSseEvent[] = [];
-    await streamAskSse({ query: 'q' }, { onEvent: (eventType, data) => events.push({ type: eventType, data }) }, {
-      fetchImpl: asFetch(fetchImpl),
-    });
-    expect(events).toEqual([{ type: 'patch', data: { parts: [1, 2] } }]);
-  });
-
-  it('normalizes CRLF frame separators split across chunks', async () => {
-    // The \r of a \r\n\r\n separator lands at the end of chunk 1 and its \n
-    // at the start of chunk 2 — the parser must not fabricate a boundary.
-    const fetchImpl = vi.fn(async () => sseResponse(['event: delta\r\ndata: {"a":1}\r', '\n\r\n']));
-    const events: AskSseEvent[] = [];
-    await streamAskSse({ query: 'q' }, { onEvent: (eventType, data) => events.push({ type: eventType, data }) }, {
-      fetchImpl: asFetch(fetchImpl),
-    });
-    expect(events).toEqual([{ type: 'delta', data: { a: 1 } }]);
-  });
-
-  it('emits a trailing frame that lacks the final blank line', async () => {
-    const fetchImpl = vi.fn(async () => sseResponse(['event: done\ndata: {"ok":true}']));
-    const events: AskSseEvent[] = [];
-    await streamAskSse({ query: 'q' }, { onEvent: (eventType, data) => events.push({ type: eventType, data }) }, {
-      fetchImpl: asFetch(fetchImpl),
-    });
-    expect(events).toEqual([{ type: 'done', data: { ok: true } }]);
-  });
-
-  it('passes non-JSON data payloads through as raw strings', async () => {
-    const fetchImpl = vi.fn(async () => sseResponse(['event: notice\ndata: plain text\n\n']));
-    const events: AskSseEvent[] = [];
-    await streamAskSse({ query: 'q' }, { onEvent: (eventType, data) => events.push({ type: eventType, data }) }, {
-      fetchImpl: asFetch(fetchImpl),
-    });
-    expect(events).toEqual([{ type: 'notice', data: 'plain text' }]);
-  });
-
-  it('propagates a fetch-level abort before any response', async () => {
-    const controller = new AbortController();
-    const events: AskSseEvent[] = [];
-    const fetchImpl = vi.fn(
-      (_url: string, init?: RequestInit) =>
-        new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener('abort', () => reject(abortError()), { once: true });
-        }),
-    );
-    const pending = streamAskSse(
-      { query: 'q' },
-      { onEvent: (eventType, data) => events.push({ type: eventType, data }) },
-      { signal: controller.signal, fetchImpl: asFetch(fetchImpl) },
-    );
-    controller.abort();
-    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
-    expect(events).toEqual([]);
-    expect(fetchImpl).toHaveBeenCalledOnce();
-  });
-
-  it('aborts cleanly mid-stream and releases the reader', async () => {
-    const controller = new AbortController();
-    const events: AskSseEvent[] = [];
-    let cancelled = false;
-    const encoder = new TextEncoder();
-    let firstRead = true;
-    const reader = {
-      read: () => {
-        if (firstRead) {
-          firstRead = false;
-          const value = encoder.encode('event: delta\ndata: {"a":1}\n\n');
-          return Promise.resolve({ done: false as const, value });
-        }
-        return new Promise<never>((_resolve, reject) => {
-          if (controller.signal.aborted) {
-            reject(abortError());
-            return;
-          }
-          controller.signal.addEventListener('abort', () => reject(abortError()), { once: true });
-        });
-      },
-      cancel: async () => {
-        cancelled = true;
-      },
-      releaseLock: () => {},
-    };
-    const fetchImpl = vi.fn(async () => ({ ok: true, status: 200, statusText: 'OK', body: { getReader: () => reader } }) as unknown as Response);
-    const pending = streamAskSse(
-      { query: 'q' },
-      { onEvent: (eventType, data) => events.push({ type: eventType, data }) },
-      { signal: controller.signal, fetchImpl: asFetch(fetchImpl) },
-    );
-    controller.abort();
-    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
-    expect(events).toEqual([{ type: 'delta', data: { a: 1 } }]);
-    expect(cancelled).toBe(true);
-  });
-
-  it('throws ApiClientError with the envelope code/message on non-2xx JSON', async () => {
-    const fetchImpl = vi.fn(async () =>
-      jsonResponse(
-        503,
-        { ok: false, data: null, error: { code: 'HOST_AGENT_NOT_CONFIGURED', message: 'Host Agent 未配置' } },
-        'Service Unavailable',
-      ),
-    );
-    const pending = streamAskSse({ query: 'q' }, { onEvent: () => {} }, { fetchImpl: asFetch(fetchImpl) });
-    await expect(pending).rejects.toMatchObject({
-      name: 'ApiClientError',
-      status: 503,
-      code: 'HOST_AGENT_NOT_CONFIGURED',
-      message: 'Host Agent 未配置',
-    });
-    await expect(pending).rejects.toBeInstanceOf(ApiClientError);
-  });
-
-  it('falls back to HTTP_ERROR when the non-2xx body is not an envelope', async () => {
-    const fetchImpl = vi.fn(async () =>
-      ({ ok: false, status: 502, statusText: 'Bad Gateway', text: async () => '<html>oops</html>' }) as unknown as Response,
-    );
-    const pending = streamAskSse({ query: 'q' }, { onEvent: () => {} }, { fetchImpl: asFetch(fetchImpl) });
-    await expect(pending).rejects.toMatchObject({ code: 'HTTP_ERROR', status: 502 });
-  });
-
-  it('throws EMPTY_STREAM when the 2xx response carries no body', async () => {
-    const fetchImpl = vi.fn(async () => ({ ok: true, status: 200, statusText: 'OK', body: null }) as unknown as Response);
-    const pending = streamAskSse({ query: 'q' }, { onEvent: () => {} }, { fetchImpl: asFetch(fetchImpl) });
-    await expect(pending).rejects.toMatchObject({ code: 'EMPTY_STREAM', status: 200 });
-  });
-});
 
 // ── postMultipart ──────────────────────────────────────────────────────────
 
@@ -279,12 +78,12 @@ describe('postMultipart', () => {
     });
   });
 
-  it('falls back to HTTP_ERROR when the error body is not JSON', async () => {
+  it('falls back to SERVER_ERROR when a 5xx error body is not JSON', async () => {
     const fetchImpl = vi.fn(async () =>
       ({ ok: false, status: 502, statusText: 'Bad Gateway', text: async () => '' }) as unknown as Response,
     );
     const pending = postMultipart('/api/v1/journals', new FormData(), { fetchImpl: asFetch(fetchImpl) });
-    await expect(pending).rejects.toMatchObject({ code: 'HTTP_ERROR', status: 502 });
+    await expect(pending).rejects.toMatchObject({ code: 'SERVER_ERROR', status: 502 });
   });
 });
 
@@ -422,20 +221,236 @@ describe('apiRequest', () => {
     await expect(pending).rejects.toMatchObject({ status: 502, code: 'INVALID_CLI_PAYLOAD' });
   });
 
-  it('passes bare non-envelope payloads through (GET /api/ask/health)', async () => {
-    const fetchImpl = vi.fn(async () =>
-      jsonResponse(200, { state: 'ready', configured: true, ready: true, runtime: 'node' }),
-    );
-    const data = await apiRequest<{ state: string }>('/api/ask/health', { fetchImpl: asFetch(fetchImpl) });
-    expect(data).toEqual({ state: 'ready', configured: true, ready: true, runtime: 'node' });
+  const health = { state: 'ready', configured: true, ready: true, runtime: 'node' };
+
+  it('passes the bare GET /api/ask/health payload through getAskHealth', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(200, health));
+    await expect(getAskHealth({ fetchImpl: asFetch(fetchImpl) })).resolves.toEqual(health);
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
-  it('returns null when a 2xx body is not JSON', async () => {
-    const fetchImpl = vi.fn(async () =>
-      ({ ok: true, status: 200, statusText: 'OK', text: async () => '<html></html>' }) as unknown as Response,
+  it('passes a bare payload through only with allowBarePayload', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(200, health));
+    await expect(
+      apiRequest('/api/ask/health', { allowBarePayload: true, fetchImpl: asFetch(fetchImpl) }),
+    ).resolves.toEqual(health);
+    await expect(
+      apiRequest('/api/ask/health', { fetchImpl: asFetch(fetchImpl) }),
+    ).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE', status: 200 });
+  });
+
+  it.each([
+    ['HTML', '<html></html>'],
+    ['empty', ''],
+    ['null', 'null'],
+    ['array', '[]'],
+    ['string', '"ready"'],
+  ])('rejects a %s 2xx body even with allowBarePayload', async (_label, body) => {
+    const fetchImpl = vi.fn(async () => new Response(body, { status: 200 }));
+    const pending = getAskHealth({ fetchImpl: asFetch(fetchImpl) });
+    await expect(pending).rejects.toBeInstanceOf(ApiClientError);
+    await expect(pending).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE', status: 200 });
+  });
+
+  it.each([
+    ['non-JSON', '<html></html>'],
+    ['empty', ''],
+    ['non-envelope JSON', '{"items":[]}'],
+    ['array', '[]'],
+    ['missing data field', '{"ok":true,"error":null}'],
+    ['missing error field', '{"ok":true,"data":{"items":[]}}'],
+    ['ok: false without error object', '{"ok":false,"data":null,"error":null}'],
+    ['ok: false with string error', '{"ok":false,"data":null,"error":"oops"}'],
+    ['ok: false with array error', '{"ok":false,"data":null,"error":[]}'],
+    ['ok: false with boolean error', '{"ok":false,"data":null,"error":true}'],
+    ['ok: true with array meta', '{"ok":true,"data":{"items":[]},"error":null,"meta":[]}'],
+  ])('fails closed on a %s 2xx body', async (_label, body) => {
+    const fetchImpl = vi.fn(async () => new Response(body, { status: 200 }));
+    const pending = apiRequest('/api/v1/broken', { fetchImpl: asFetch(fetchImpl) });
+    await expect(pending).rejects.toBeInstanceOf(ApiClientError);
+    await expect(pending).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE', status: 200 });
+  });
+
+  it('classifies non-envelope 4xx as HTTP_ERROR and non-envelope 5xx as SERVER_ERROR', async () => {
+    const fetch422 = vi.fn(async () => new Response('invalid', { status: 422, statusText: 'Unprocessable' }));
+    await expect(
+      apiRequest('/api/v1/reader/entries', { fetchImpl: asFetch(fetch422) }),
+    ).rejects.toMatchObject({ code: 'HTTP_ERROR', status: 422 });
+
+    const fetch502 = vi.fn(async () => new Response('<html>502</html>', { status: 502, statusText: 'Bad Gateway' }));
+    await expect(
+      apiRequest('/api/v1/reader/entries', { fetchImpl: asFetch(fetch502) }),
+    ).rejects.toMatchObject({ code: 'SERVER_ERROR', status: 502 });
+  });
+
+  it('attributes envelope errors to the API and unusable answers to the transport', async () => {
+    const envelope = vi.fn(async () =>
+      jsonResponse(503, { ok: false, data: null, error: { code: 'ANY_CODE', message: 'm' } }),
     );
-    const data = await apiRequest<null>('/api/v1/broken', { fetchImpl: asFetch(fetchImpl) });
-    expect(data).toBeNull();
+    await expect(
+      apiRequest('/api/v1/reader/entries', { fetchImpl: asFetch(envelope) }),
+    ).rejects.toMatchObject({ source: 'api' });
+
+    for (const response of [new Response('<html>502</html>', { status: 502 }), new Response('', { status: 200 })]) {
+      const fetchImpl = vi.fn(async () => response);
+      await expect(
+        apiRequest('/api/v1/reader/entries', { fetchImpl: asFetch(fetchImpl) }),
+      ).rejects.toMatchObject({ source: 'transport' });
+    }
+  });
+
+  it('fails closed on ok: true with a non-null error', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse(200, { ok: true, data: { items: [] }, error: { code: 'E0500', message: '部分失败' } }),
+    );
+    const pending = apiRequest('/api/v1/reader/entries', { fetchImpl: asFetch(fetchImpl) });
+    await expect(pending).rejects.toBeInstanceOf(ApiClientError);
+    await expect(pending).rejects.toMatchObject({ code: 'E0500', message: '部分失败', status: 200 });
+  });
+
+  it('fills in defaults for a structured error without code or message', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse(500, { ok: false, data: null, error: { code: '' } }),
+    );
+    await expect(
+      apiRequest('/api/v1/reader/entries', { fetchImpl: asFetch(fetchImpl) }),
+    ).rejects.toMatchObject({ code: 'UNKNOWN_ERROR', message: 'Unknown error', status: 500 });
+  });
+
+  it('lets an abort during the body read surface as AbortError', async () => {
+    const fetchImpl = vi.fn(async () =>
+      ({ ok: true, status: 200, statusText: 'OK', text: () => Promise.reject(abortError()) }) as unknown as Response,
+    );
+    await expect(
+      apiRequest('/api/v1/reader/entries', { fetchImpl: asFetch(fetchImpl) }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+// ── readSseEvents ──────────────────────────────────────────────────────────
+
+/** Streaming response whose reader records cancel/release. */
+function trackedSse(chunks: string[]) {
+  const encoder = new TextEncoder();
+  const queue = chunks.map((chunk) => encoder.encode(chunk));
+  const reader = {
+    read: vi.fn(async () => {
+      const value = queue.shift();
+      return value === undefined ? { done: true, value } : { done: false, value };
+    }),
+    cancel: vi.fn(async () => {}),
+    releaseLock: vi.fn(),
+  };
+  const response = { ok: true, status: 200, body: { getReader: () => reader } } as unknown as Response;
+  return { reader, response };
+}
+
+async function collect(response: Response) {
+  const events: Array<{ type: string; data: unknown }> = [];
+  for await (const event of readSseEvents(response)) events.push(event);
+  return events;
+}
+
+describe('readSseEvents', () => {
+  it.each([
+    ['between CR and LF of a line end', ['event: delta\r', '\ndata: {"a":1}\r\n\r\n']],
+    ['inside the blank-line separator', ['event: delta\r\ndata: {"a":1}\r\n\r', '\n']],
+    ['after the first CR', ['event: delta\r\ndata: {"a":1}\r', '\n\r\n']],
+  ])('keeps one frame when CRLF is split %s', async (_label, chunks) => {
+    const { response } = trackedSse(chunks);
+    await expect(collect(response)).resolves.toEqual([{ type: 'delta', data: { a: 1 } }]);
+  });
+
+  it('parses frames split across arbitrary chunk boundaries', async () => {
+    const { response } = trackedSse([
+      'event: delta\ndata: {"tex',
+      't": "你"}\n\ndata: {"b":2}\n\nevent: done\ndata',
+      ': null\n\n',
+    ]);
+    await expect(collect(response)).resolves.toEqual([
+      { type: 'delta', data: { text: '你' } },
+      { type: 'message', data: { b: 2 } }, // no event field -> default "message"
+      { type: 'done', data: null },
+    ]);
+  });
+
+  it('ignores ": ping" comment heartbeats', async () => {
+    const { response } = trackedSse([
+      ': ping\n\n',
+      'event: token\ndata: "hi"\n\n: ping\n\nevent: done\ndata: {}\n\n',
+    ]);
+    await expect(collect(response)).resolves.toEqual([
+      { type: 'token', data: 'hi' },
+      { type: 'done', data: {} },
+    ]);
+  });
+
+  it('joins multi-line data fields with newlines before JSON parsing', async () => {
+    const { response } = trackedSse(['event: patch\ndata: {"parts":\ndata: [1,\ndata: 2]}\n\n']);
+    await expect(collect(response)).resolves.toEqual([{ type: 'patch', data: { parts: [1, 2] } }]);
+  });
+
+  it('emits a trailing frame that lacks the final blank line', async () => {
+    const { response } = trackedSse(['event: done\ndata: {"ok":true}']);
+    await expect(collect(response)).resolves.toEqual([{ type: 'done', data: { ok: true } }]);
+  });
+
+  it('passes non-JSON data payloads through as raw strings', async () => {
+    const { response } = trackedSse(['event: notice\ndata: plain text\n\n']);
+    await expect(collect(response)).resolves.toEqual([{ type: 'notice', data: 'plain text' }]);
+  });
+
+  it('releases the reader when an abort rejects a pending read', async () => {
+    const { reader, response } = trackedSse([]);
+    reader.read
+      .mockResolvedValueOnce({ done: false, value: new TextEncoder().encode('data: 1\n\n') })
+      .mockRejectedValueOnce(abortError());
+    const events = readSseEvents(response);
+    await expect(events.next()).resolves.toMatchObject({ value: { type: 'message', data: 1 } });
+    await expect(events.next()).rejects.toMatchObject({ name: 'AbortError' });
+    expect(reader.cancel).toHaveBeenCalledOnce();
+    expect(reader.releaseLock).toHaveBeenCalledOnce();
+  });
+
+  it('tags its own failures as transport errors', async () => {
+    const { response } = trackedSse(['data: nope\n\n']);
+    await expect(readSseEvents(response, { strictJson: true }).next()).rejects.toMatchObject({
+      source: 'transport',
+    });
+    const empty = readSseEvents({ status: 200, body: null } as unknown as Response);
+    await expect(empty.next()).rejects.toMatchObject({ source: 'transport' });
+  });
+
+  it('rejects malformed JSON under strictJson, after the events ahead of it', async () => {
+    const { reader, response } = trackedSse(['data: 1\n\ndata: {not-json}\n\n']);
+    const events = readSseEvents(response, { strictJson: true });
+    await expect(events.next()).resolves.toMatchObject({ value: { type: 'message', data: 1 } });
+    const failure = events.next();
+    await expect(failure).rejects.toBeInstanceOf(ApiClientError);
+    await expect(failure).rejects.toMatchObject({ code: 'HOST_AGENT_MALFORMED_EVENT', status: 200 });
+    expect(reader.cancel).toHaveBeenCalledOnce();
+    expect(reader.releaseLock).toHaveBeenCalledOnce();
+  });
+
+  it('uses the caller-supplied malformed error code', async () => {
+    const { response } = trackedSse(['data: nope\n\n']);
+    const events = readSseEvents(response, { strictJson: true, malformedErrorCode: 'CUSTOM' });
+    await expect(events.next()).rejects.toMatchObject({ code: 'CUSTOM' });
+  });
+
+  it('cancels and releases the reader when the consumer returns early', async () => {
+    const { reader, response } = trackedSse(['data: 1\n\n', 'data: 2\n\n']);
+    const events = readSseEvents(response);
+    await events.next();
+    expect(reader.cancel).not.toHaveBeenCalled();
+    await events.return(undefined);
+    expect(reader.read).toHaveBeenCalledOnce();
+    expect(reader.cancel).toHaveBeenCalledOnce();
+    expect(reader.releaseLock).toHaveBeenCalledOnce();
+  });
+
+  it('throws EMPTY_STREAM when there is no body', async () => {
+    const events = readSseEvents({ status: 200, body: null } as unknown as Response);
+    await expect(events.next()).rejects.toMatchObject({ code: 'EMPTY_STREAM', status: 200 });
   });
 });

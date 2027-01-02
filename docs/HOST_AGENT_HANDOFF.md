@@ -43,9 +43,8 @@ Rules enforced by `backend/features/ask/router.py`:
   `/api/ask/*` is blocked with `403 REMOTE_CHANNEL_AI_DISABLED` (and
   `/api/ask/health` reports `state: "disabled_on_channel"`).
 - Trusted private HTTPS channels (`tailscale serve` or custom HTTPS reverse
-  proxy) will carry full AI+ streaming over authenticated sessions once the
-  v1.1 unified `RemoteSession` pairing ships; in v1.0 the only pairable
-  channel is the temporary `cloudflared` Quick Tunnel, where AI+ stays off
+  proxy) carry full AI+ streaming over authenticated `RemoteSession` cookies.
+  The temporary `cloudflared` Quick Tunnel keeps AI+ off
   (`LIFE_INDEX_REMOTE_AI_DISABLED=1`).
 
 ## GUI BFF Surfaces
@@ -185,12 +184,32 @@ The command prints a `gui.remote_link.v1` JSON envelope containing the pairing
 npm run remote-link:stop
 ```
 
-This temporary Quick Tunnel link is the only mobile channel open in GUI `1.0`.
-Long-term Tailscale Serve / Custom HTTPS pairing and session revocation are
-planned for the v1.1 unified `RemoteSession`; until then the desktop pairing
-endpoint fails closed (`POST /api/v1/remote/pair` → `501
-REMOTE_PAIRING_PLANNED`) and `GET /api/v1/remote/channels` reports the
-long-term channels with `available: false`.
+This temporary Quick Tunnel link is the short-lived channel. Long-term phone
+access goes over Tailscale Serve or a custom HTTPS reverse proxy and shares the
+same `backend/features/remote/` authority and `RemoteSession` store.
+
+Desktop control surface:
+
+- `GET /api/v1/remote/channels` — channel capability matrix plus
+  `session_summary` (`active_codes`, `active_sessions`). Tailscale Serve is
+  `available` only when an HTTPS serve listener is actually configured.
+- `POST /api/v1/remote/pair` — body `{ "channel": "tailscale_serve" |
+  "custom_https", "custom_origin": string | null, "code_ttl_seconds": 120 }`;
+  returns a single-use `one_time_code`, its `pairing_url`
+  (`<origin>/link?code=…`), `qr_data_url`, and `expires_at` (Unix epoch
+  seconds).
+- `POST /api/v1/remote/revoke` — clears every pending code and revokes every
+  session (`revoked_codes`, `revoked_sessions`). It does not stop a running
+  Quick Tunnel; use `npm run remote-link:stop` for that.
+
+The paired phone talks to a separate remote listener, started with
+`LIFE_INDEX_REMOTE_AUTH_ENABLED=1` behind a page server that forwards `/api`,
+`/auth` and `/attachments` to it (launch steps are in `README.en.md`). It
+redeems the code at `POST /auth/exchange` for an `HttpOnly/Secure/SameSite=Lax`
+session cookie. Both processes must share the state file
+`~/.life-index-gui/remote-sessions.json` (override:
+`LIFE_INDEX_REMOTE_STATE_PATH`), which stores only SHA-256 digests. Never
+forward the desktop listener: it has no session authentication.
 
 Desktop-only control routes (`/api/v1/remote/*`, `/api/public-link/*`,
 `/api/system/config*`) are always blocked (`403`) on remote listeners.

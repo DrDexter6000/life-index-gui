@@ -31,12 +31,14 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from backend.core import (
     CLIRunner,
     CLIError,
+    RoutePosture,
     SCHEMA_JOURNAL,
+    apply_router_posture,
     build_fragment_payload,
     contains_local_host_path,
     fragment_add_base_args,
@@ -60,7 +62,7 @@ from backend.features.capture.staging import (
     stage_upload_bytes,
 )
 from backend.models.errors import VALIDATION_ERROR
-from backend.models.response import APIResponse
+from backend.models.response import APIResponse, verbatim_success
 
 router = APIRouter(prefix="/v1", tags=["capture"])
 
@@ -77,6 +79,138 @@ def get_cli_runner() -> CLIRunner:
 
 
 CliRunnerDep = Annotated[CLIRunner, Depends(get_cli_runner)]
+
+
+# ── response models (capture) ─────────────────────────────────────────────
+#
+# Both capture payloads are the CLI's own fields verbatim: the keys below are
+# always sent (``null`` when the CLI omits one) and any additive CLI field rides
+# along, so a new CLI release never needs a GUI release to surface it.
+
+
+class FragmentCaptureData(BaseModel):
+    """``POST /v1/fragments`` payload."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str | int | None
+    rel_path: str | None
+    date: str | None
+    expressed_at: str | None
+    ingested_at: str | None
+    deduplicated: bool
+    deleted: bool
+    write_outcome: str | None
+    index_status: str | None
+    stored_text: str | None
+    attachments: list[Any]
+    attachment_exif: list[Any]
+    dedupe_check: str
+    dedupe_unreadable_count: int
+    unapplied_attachments_count: int
+    unapplied_attachments: list[str]
+    dedupe_warning: str | None
+    retained_attachment_count: int
+    warnings: list[Any] | str
+
+
+class JournalCaptureData(BaseModel):
+    """``POST /v1/journals`` payload (Save-First)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str | int | None
+    journal_path: str | None
+    rel_path: str | None
+    write_outcome: str | None
+    index_status: str | None
+    needs_confirmation: bool | str | None
+    confirmation: Any
+    confirmation_message: str | None
+    related_candidates: list[Any] | dict[str, Any] | None
+    attachments_processed: list[Any]
+    attachments_failed_count: int
+    retained_attachment_count: int
+    location_auto_filled: bool | None
+    weather_auto_filled: bool | None
+
+
+# ── response models (CLI §4.6 delete / restore) ───────────────────────────
+
+
+class JournalDeleteAttachmentKept(BaseModel):
+    """An attachment that stays because something else still uses it."""
+
+    model_config = ConfigDict(extra="allow")
+
+    rel_path: str
+    reason: str
+    used_by: list[str] = Field(default_factory=list)
+
+
+class JournalDeleteReference(BaseModel):
+    """An entry that links to the one being deleted."""
+
+    model_config = ConfigDict(extra="allow")
+
+    rel_path: str
+    entry_kind: str
+
+
+class JournalDeleteAttachments(BaseModel):
+    """Attachment impact of a delete."""
+
+    model_config = ConfigDict(extra="allow")
+
+    moves: list[str] = Field(default_factory=list)
+    kept: list[JournalDeleteAttachmentKept] = Field(default_factory=list)
+
+
+class JournalDeleteData(BaseModel):
+    """CLI delete preview / apply payload."""
+
+    model_config = ConfigDict(extra="allow")
+
+    rel_path: str
+    id: str | None = None
+    title: str | None = None
+    display_label: str | None = None
+    date: str | None = None
+    entry_kind: str = Field(default_factory=str)
+    file_sha256: str | None = None
+    attachments: JournalDeleteAttachments = Field(default_factory=JournalDeleteAttachments)
+    referenced_by: list[JournalDeleteReference] = Field(default_factory=list)
+    unreadable_paths: list[str] = Field(default_factory=list)
+    recoverable: bool = Field(default_factory=bool)
+    restore_command: str | None = None
+    dry_run: bool = Field(default_factory=bool)
+    applied: bool = Field(default_factory=bool)
+    deleted_at: str | None = None
+    write_outcome: str | None = None
+    index_status: str | None = None
+    side_effects_status: str | None = None
+    side_effects: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class JournalRestoreData(BaseModel):
+    """CLI restore payload."""
+
+    model_config = ConfigDict(extra="allow")
+
+    rel_path: str
+    id: str | None = None
+    title: str | None = None
+    display_label: str | None = None
+    date: str | None = None
+    entry_kind: str = Field(default_factory=str)
+    attachments: list[str] = Field(default_factory=list)
+    missing_attachments: list[str] = Field(default_factory=list)
+    dry_run: bool = Field(default_factory=bool)
+    applied: bool = Field(default_factory=bool)
+    write_outcome: str | None = None
+    index_status: str | None = None
+    side_effects_status: str | None = None
+    side_effects: list[dict[str, Any]] = Field(default_factory=list)
 
 
 # ── small pure helpers ────────────────────────────────────────────────────
@@ -115,10 +249,6 @@ _JOURNALS_SEGMENT_RE = re.compile(r"(?:^|/)journals/(.+)$", re.IGNORECASE)
 _YEAR_MONTH_SEGMENT_RE = re.compile(r"(?:^|/)(\d{4}/\d{2}/[^/].*)$")
 
 
-def _is_host_absolute_path(raw: str) -> bool:
-    return is_host_absolute_path(raw)
-
-
 def _normalize_archive_rel_path(raw: str | None) -> str:
     """Normalize a journal path to a clean archive-relative POSIX path (pure, no I/O).
 
@@ -150,11 +280,6 @@ def _normalize_archive_rel_path(raw: str | None) -> str:
     return cleaned.lstrip("/")
 
 
-def _scrub_host_paths(value: Any, *, drop_path_keys: bool = False) -> Any:
-    """Reduce host-absolute archive paths and redact generic host paths."""
-    return scrub_host_paths(value, drop_path_keys=drop_path_keys)
-
-
 def _normalize_related_candidates(candidates: Any) -> Any:
     """Normalize ``related_candidates`` paths and scrub host absolute ``path`` fields."""
     if not isinstance(candidates, list):
@@ -180,9 +305,9 @@ def _normalize_related_candidates(candidates: Any) -> Any:
             if "path" in entry:
                 entry["path"] = rel
             item_id = entry.get("id")
-            if isinstance(item_id, str) and _is_host_absolute_path(item_id):
+            if isinstance(item_id, str) and is_host_absolute_path(item_id):
                 entry["id"] = rel
-        elif isinstance(raw_path, str) and _is_host_absolute_path(raw_path):
+        elif isinstance(raw_path, str) and is_host_absolute_path(raw_path):
             entry.pop("path", None)
         normalized_list.append(entry)
     return normalized_list
@@ -244,10 +369,22 @@ def _retention_details(exc: CLIError, staged: list[StagedFile]) -> dict[str, Any
     return details
 
 
+def _with_additive_cli_fields(
+    cli_response: dict[str, Any], canonical: dict[str, Any]
+) -> dict[str, Any]:
+    """Keep the CLI fields the route does not assemble itself, host paths scrubbed.
+
+    ``canonical`` wins on every shared key, so those values go out exactly as the
+    route built them (user text such as ``stored_text`` is never rewritten).
+    """
+    additive = {key: value for key, value in cli_response.items() if key not in canonical}
+    return {**scrub_host_paths(additive), **canonical}
+
+
 # ── POST /v1/fragments — quick fragment capture ───────────────────────────
 
 
-@router.post("/fragments", response_model=None)
+@router.post("/fragments", response_model=APIResponse[FragmentCaptureData])
 async def create_fragment(
     runner: CliRunnerDep,
     text: str | None = Form(default=None),
@@ -262,7 +399,7 @@ async def create_fragment(
     occurred: str | None = Form(default=None),
     attachment_descriptions_json: str | None = Form(default=None),
     files: list[UploadFile] | None = File(default=None),
-) -> APIResponse[dict[str, Any]] | JSONResponse:
+) -> JSONResponse:
     """Capture one quick fragment (dual-track track 1) with lossless attachments."""
     place, place_err = _parse_json_form_field(place_json, "place_json")
     if place_err:
@@ -318,34 +455,37 @@ async def create_fragment(
     cleanable, retained = select_cleanable_fragment_paths(staged, cli_response)
     cleanup_staged_files(cleanable)
 
-    return APIResponse.success(
-        {
-            "id": cli_response.get("id"),
-            "rel_path": cli_response.get("rel_path"),
-            "date": cli_response.get("date"),
-            "expressed_at": cli_response.get("expressed_at"),
-            "ingested_at": cli_response.get("ingested_at"),
-            "deduplicated": bool(cli_response.get("deduplicated")),
-            "deleted": bool(cli_response.get("deleted")),
-            "write_outcome": cli_response.get("write_outcome"),
-            "index_status": cli_response.get("index_status"),
-            # Verbatim CLI value — the GUI never fabricates placeholder text.
-            "stored_text": cli_response.get("stored_text"),
-            "attachments": cli_response.get("attachments") or [],
-            "attachment_exif": cli_response.get("attachment_exif") or [],
-            # Healthy compact responses may omit it; complete is the implied default.
-            "dedupe_check": cli_response.get("dedupe_check") or "complete",
-            "dedupe_unreadable_count": _int_or_zero(
-                cli_response.get("dedupe_unreadable_count")
-            ),
-            "unapplied_attachments_count": _int_or_zero(
-                cli_response.get("unapplied_attachments_count")
-            ),
-            "unapplied_attachments": cli_response.get("unapplied_attachments") or [],
-            "dedupe_warning": cli_response.get("dedupe_warning"),
-            "retained_attachment_count": len(retained),
-            "warnings": cli_response.get("warnings") or [],
-        }
+    return verbatim_success(
+        _with_additive_cli_fields(
+            cli_response,
+            {
+                "id": cli_response.get("id"),
+                "rel_path": cli_response.get("rel_path"),
+                "date": cli_response.get("date"),
+                "expressed_at": cli_response.get("expressed_at"),
+                "ingested_at": cli_response.get("ingested_at"),
+                "deduplicated": bool(cli_response.get("deduplicated")),
+                "deleted": bool(cli_response.get("deleted")),
+                "write_outcome": cli_response.get("write_outcome"),
+                "index_status": cli_response.get("index_status"),
+                # Verbatim CLI value — the GUI never fabricates placeholder text.
+                "stored_text": cli_response.get("stored_text"),
+                "attachments": cli_response.get("attachments") or [],
+                "attachment_exif": cli_response.get("attachment_exif") or [],
+                # Healthy compact responses may omit it; complete is the implied default.
+                "dedupe_check": cli_response.get("dedupe_check") or "complete",
+                "dedupe_unreadable_count": _int_or_zero(
+                    cli_response.get("dedupe_unreadable_count")
+                ),
+                "unapplied_attachments_count": _int_or_zero(
+                    cli_response.get("unapplied_attachments_count")
+                ),
+                "unapplied_attachments": cli_response.get("unapplied_attachments") or [],
+                "dedupe_warning": cli_response.get("dedupe_warning"),
+                "retained_attachment_count": len(retained),
+                "warnings": cli_response.get("warnings") or [],
+            },
+        )
     )
 
 
@@ -393,7 +533,7 @@ def _build_journal_write_payload(
     return payload
 
 
-@router.post("/journals", response_model=None)
+@router.post("/journals", response_model=APIResponse[JournalCaptureData])
 async def create_journal(
     runner: CliRunnerDep,
     title: str | None = Form(default=None),
@@ -409,7 +549,7 @@ async def create_journal(
     tags: str | None = Form(default=None),
     links: str | None = Form(default=None),
     files: list[UploadFile] | None = File(default=None),
-) -> APIResponse[dict[str, Any]] | JSONResponse:
+) -> JSONResponse:
     """Create one structured journal entry (Save-First) with lossless attachments."""
     if not _non_empty(content):
         return _error_json(400, VALIDATION_ERROR, "content must be a non-empty string")
@@ -476,32 +616,35 @@ async def create_journal(
             ),
         }
 
-    return APIResponse.success(
-        {
-            "id": cli_response.get("id"),
-            "journal_path": _scrub_host_paths(cli_response.get("journal_path")),
-            "rel_path": cli_response.get("rel_path"),
-            "write_outcome": cli_response.get("write_outcome"),
-            "index_status": cli_response.get("index_status"),
-            # Save-First fields preserved verbatim from the CLI contract.
-            "needs_confirmation": cli_response.get("needs_confirmation"),
-            "confirmation": _scrub_host_paths(confirmation),
-            "confirmation_message": _scrub_host_paths(
-                cli_response.get("confirmation_message")
-            ),
-            "related_candidates": _normalize_related_candidates(
-                cli_response.get("related_candidates")
-            ),
-            "attachments_processed": _scrub_host_paths(
-                cli_response.get("attachments_processed") or []
-            ),
-            "attachments_failed_count": _int_or_zero(
-                cli_response.get("attachments_failed_count")
-            ),
-            "retained_attachment_count": len(retained),
-            "location_auto_filled": cli_response.get("location_auto_filled"),
-            "weather_auto_filled": cli_response.get("weather_auto_filled"),
-        }
+    return verbatim_success(
+        _with_additive_cli_fields(
+            cli_response,
+            {
+                "id": cli_response.get("id"),
+                "journal_path": scrub_host_paths(cli_response.get("journal_path")),
+                "rel_path": cli_response.get("rel_path"),
+                "write_outcome": cli_response.get("write_outcome"),
+                "index_status": cli_response.get("index_status"),
+                # Save-First fields preserved verbatim from the CLI contract.
+                "needs_confirmation": cli_response.get("needs_confirmation"),
+                "confirmation": scrub_host_paths(confirmation),
+                "confirmation_message": scrub_host_paths(
+                    cli_response.get("confirmation_message")
+                ),
+                "related_candidates": _normalize_related_candidates(
+                    cli_response.get("related_candidates")
+                ),
+                "attachments_processed": scrub_host_paths(
+                    cli_response.get("attachments_processed") or []
+                ),
+                "attachments_failed_count": _int_or_zero(
+                    cli_response.get("attachments_failed_count")
+                ),
+                "retained_attachment_count": len(retained),
+                "location_auto_filled": cli_response.get("location_auto_filled"),
+                "weather_auto_filled": cli_response.get("weather_auto_filled"),
+            },
+        )
     )
 
 
@@ -548,7 +691,7 @@ class _PrecheckCLIError(Exception):
         self.exc = exc
 
 
-@router.put("/journals/{journal_id:path}", response_model=None)
+@router.put("/journals/{journal_id:path}", response_model=APIResponse[dict[str, Any]])
 async def edit_journal(
     journal_id: str,
     body: JournalEditPayload,
@@ -558,7 +701,7 @@ async def edit_journal(
     return await _apply_journal_edit(journal_id, body, runner, [])
 
 
-@router.post("/journals/{journal_id:path}/edit", response_model=None)
+@router.post("/journals/{journal_id:path}/edit", response_model=APIResponse[dict[str, Any]])
 async def edit_journal_with_files(
     journal_id: str,
     runner: CliRunnerDep,
@@ -687,7 +830,7 @@ async def _apply_journal_edit(
         )
 
     cleanup_staged_files(staged_paths)
-    return APIResponse.success(_scrub_host_paths(cli_response))
+    return APIResponse.success(scrub_host_paths(cli_response))
 
 
 # ── POST /v1/journals/{id}/confirm — Save-First confirmation edits ─────────
@@ -701,7 +844,7 @@ class JournalConfirmPayload(BaseModel):
     weather: str | None = None
 
 
-@router.post("/journals/{journal_id:path}/confirm", response_model=None)
+@router.post("/journals/{journal_id:path}/confirm", response_model=APIResponse[dict[str, Any]])
 async def confirm_journal(
     journal_id: str,
     body: JournalConfirmPayload,
@@ -740,7 +883,7 @@ async def confirm_journal(
         mapped = map_cli_error(exc)
         return _error_json(mapped.http_status, mapped.code, mapped.message)
 
-    return APIResponse.success(_scrub_host_paths(cli_response))
+    return APIResponse.success(scrub_host_paths(cli_response))
 
 
 # ── Delete / Restore journal or fragment (CLI §4.6) ───────────────────────
@@ -778,22 +921,25 @@ def _validate_journal_lifecycle_payload(
             "INVALID_CLI_PAYLOAD",
             f"journal {operation} payload is missing its data object",
         )
-    scrubbed = _scrub_host_paths(data, drop_path_keys=True)
+    scrubbed = scrub_host_paths(data, drop_path_keys=True)
     return scrubbed if isinstance(scrubbed, dict) else {}
 
 
 def _scrub_error_details(details: dict[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(details, dict):
         return None
-    scrubbed = _scrub_host_paths(details, drop_path_keys=True)
+    scrubbed = scrub_host_paths(details, drop_path_keys=True)
     return scrubbed if isinstance(scrubbed, dict) else None
 
 
-@router.post("/journals/{journal_id:path}/delete/preview", response_model=None)
+@router.post(
+    "/journals/{journal_id:path}/delete/preview",
+    response_model=APIResponse[JournalDeleteData],
+)
 async def preview_delete_journal(
     journal_id: str,
     runner: CliRunnerDep,
-) -> APIResponse[dict[str, Any]] | JSONResponse:
+) -> JSONResponse:
     """Run strictly read-only ``journal delete --dry-run`` to inspect impact and sha256."""
     try:
         rel_path = _journal_rel_path(journal_id)
@@ -815,15 +961,18 @@ async def preview_delete_journal(
     validated = _validate_journal_lifecycle_payload(cli_response, "delete")
     if isinstance(validated, JSONResponse):
         return validated
-    return APIResponse.success(validated)
+    return verbatim_success(validated)
 
 
-@router.post("/journals/{journal_id:path}/delete", response_model=None)
+@router.post(
+    "/journals/{journal_id:path}/delete",
+    response_model=APIResponse[JournalDeleteData],
+)
 async def delete_journal(
     journal_id: str,
     body: JournalDeleteApplyPayload,
     runner: CliRunnerDep,
-) -> APIResponse[dict[str, Any]] | JSONResponse:
+) -> JSONResponse:
     """Move one journal or fragment (and exclusive attachments) into recoverable deleted storage."""
     try:
         rel_path = _journal_rel_path(journal_id)
@@ -849,15 +998,18 @@ async def delete_journal(
     validated = _validate_journal_lifecycle_payload(cli_response, "delete")
     if isinstance(validated, JSONResponse):
         return validated
-    return APIResponse.success(validated)
+    return verbatim_success(validated)
 
 
-@router.post("/journals/{journal_id:path}/restore", response_model=None)
+@router.post(
+    "/journals/{journal_id:path}/restore",
+    response_model=APIResponse[JournalRestoreData],
+)
 async def restore_journal(
     journal_id: str,
     runner: CliRunnerDep,
     body: JournalRestorePayload | None = None,
-) -> APIResponse[dict[str, Any]] | JSONResponse:
+) -> JSONResponse:
     """Restore one deleted journal or fragment (and its attachments) byte-for-byte."""
     dry_run = bool(body.dry_run) if body is not None else False
     try:
@@ -884,7 +1036,10 @@ async def restore_journal(
     validated = _validate_journal_lifecycle_payload(cli_response, "restore")
     if isinstance(validated, JSONResponse):
         return validated
-    return APIResponse.success(validated)
+    return verbatim_success(validated)
+
+
+apply_router_posture(router, RoutePosture.REMOTE_DATA)
 
 
 __all__ = [

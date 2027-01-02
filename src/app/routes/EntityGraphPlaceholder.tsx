@@ -35,8 +35,7 @@ export default function EntityGraphPlaceholder() {
         </p>
         <Link
           to="/archives"
-          className="inline-flex items-center gap-2 rounded-full border border-white/10 px-4 py-2 text-xs uppercase tracking-wider text-[var(--color-cyan)] transition-colors hover:text-[var(--color-primary)]"
-          style={{ fontFamily: 'var(--font-control)' }}
+          className="inline-flex items-center gap-2 rounded-full border border-white/10 px-4 py-2 text-xs uppercase tracking-wider text-[var(--color-cyan)] transition-colors hover:text-[var(--color-primary)] font-control"
         >
           <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_back</span>
           <span>{t('archives')}</span>

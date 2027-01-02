@@ -37,9 +37,8 @@ export const MoodTag = memo(function MoodTag({ mood, showEmoji = false }: MoodTa
 
   return (
     <span
-      className="inline-flex items-center gap-1 px-2 py-[0.125rem] rounded-full text-[0.6875rem] font-medium"
+      className="inline-flex items-center gap-1 px-2 py-[0.125rem] rounded-full text-[0.6875rem] font-medium font-control"
       style={{
-        fontFamily: 'var(--font-control)',
         background: colors.bg,
         color: colors.text,
         border: `1px solid ${colors.border}`,

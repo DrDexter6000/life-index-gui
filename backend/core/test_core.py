@@ -32,6 +32,8 @@ import backend.core.cli_runner as cli_runner_module
 from backend.core import commands
 from backend.core.cli_runner import (
     CLIRunner,
+    clear_compatibility_cache,
+    mark_cli_compatible,
     redact_args_for_log,
     unwrap_windows_cmd_shim,
     write_utf8_no_bom_tempfile,
@@ -56,13 +58,21 @@ from backend.core.errors import (
 from backend.core.handshake import run_handshake
 from backend.core.presentation import clean_body_lines
 from backend.core.security import (
+    RoutePosture,
+    apply_router_posture,
     contains_local_host_path,
-    is_ai_route_path,
-    is_local_only_control_path,
+    get_route_posture,
     is_loopback_host,
     is_loopback_origin,
     is_remote_ai_disabled,
     is_remote_listener_mode,
+    resolve_route_posture,
+    route_posture,
+)
+from backend.core.temp_io import (
+    read_executable_shim_bytes,
+    read_json_sidecar,
+    write_private_temp_file,
 )
 from backend.core.tunnel_launcher import (
     detect_tailscale_serve_configured,
@@ -427,6 +437,11 @@ class FakeSubprocess:
 def fake_run(monkeypatch: pytest.MonkeyPatch):
     def _install(fake: FakeSubprocess) -> FakeSubprocess:
         monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+        # These tests script the *target* command's output (parsing, timeouts,
+        # locks, env plumbing), so warm the shared compatibility gate for the
+        # command they construct runners with.  The dedicated unprimed-gate
+        # tests below patch subprocess.run directly instead.
+        mark_cli_compatible("life-index")
         return fake
 
     return _install
@@ -473,6 +488,7 @@ async def test_run_write_with_data_file_no_bom_and_cleanup(
         )
 
     monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    mark_cli_compatible("life-index")
     runner = CLIRunner(command="life-index")
     result = await runner.run_write_with_data_file(
         ["write", "--compact", "--json"], payload
@@ -515,6 +531,7 @@ async def test_run_write_data_file_cleanup_on_cli_error_envelope(
         )
 
     monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    mark_cli_compatible("life-index")
     runner = CLIRunner(command="life-index")
     with pytest.raises(CLIError) as excinfo:
         await runner.run_write_with_data_file(
@@ -710,6 +727,48 @@ async def test_missing_cli_maps_to_unavailable(fake_run, monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_run_json_returns_empty_dict_for_empty_stdout(fake_run) -> None:
+    """An empty / whitespace-only CLI stdout parses to {} (no CLIError)."""
+    fake_run(
+        FakeSubprocess(
+            results=[
+                (0, b""),
+                (0, b"   \n\t "),
+            ]
+        )
+    )
+    runner = CLIRunner(command="life-index")
+    assert (await runner.run_json(["index", "--cache-dry-run"])) == {}
+    assert (await runner.run_json(["index", "--cache-dry-run"])) == {}
+
+
+def test_runner_runs_a_real_subprocess_on_selector_event_loop():
+    """Root-cause-A regression guard (ported from the retired adapter tests).
+
+    The runner must run a real subprocess even on a ``SelectorEventLoop`` —
+    the loop uvicorn configures on Windows, where an
+    ``asyncio.create_subprocess_exec`` implementation raises
+    ``NotImplementedError`` and would break every CLI-backed endpoint. Uses
+    the Python executable as an always-present command and drives an explicit
+    ``SelectorEventLoop`` so the regression is caught on any platform/CI,
+    not only on Windows.
+    """
+    import shlex
+    import sys
+
+    runner = CLIRunner(command=shlex.join([sys.executable]), timeout=30.0)
+    loop = asyncio.SelectorEventLoop()
+    try:
+        stdout = loop.run_until_complete(
+            runner.run_text(["-c", "import sys; sys.stdout.write('smoke-ok')"])
+        )
+    finally:
+        loop.close()
+
+    assert stdout.strip() == "smoke-ok"
+
+
+@pytest.mark.asyncio
 async def test_run_json_parses_and_validates_object(fake_run) -> None:
     fake_run(
         FakeSubprocess(
@@ -760,6 +819,339 @@ async def test_media_read_concurrency_capped_at_four(fake_run) -> None:
     )
     assert len(fake.calls) == 6
     assert fake.max_concurrent <= 4, "media reads must cap at 4 concurrent processes"
+
+
+# ---------------------------------------------------------------------------
+# cli_runner — shared CLI compatibility gate (single execution boundary)
+# ---------------------------------------------------------------------------
+
+
+def _incompatible_cli_version_payload() -> dict[str, Any]:
+    return _version_payload("2.0.0")
+
+
+def _spawned_arg_lists(fake: FakeSubprocess) -> list[list[str]]:
+    """The CLI argv (without the executable prefix) of every fake spawn."""
+    return [call["cmd"][1:] for call in fake.calls]
+
+
+@pytest.mark.asyncio
+async def test_gate_refuses_incompatible_cli_before_spawning_target(monkeypatch) -> None:
+    """A 2.0.0 CLI never reaches a data command; the verdict is not cached."""
+    fake = FakeSubprocess(results=[(0, json.dumps(_incompatible_cli_version_payload()).encode())])
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    with pytest.raises(CLIError) as excinfo:
+        await runner.run_json(["search", "--compact", "--json"])
+    assert excinfo.value.code == "CLI_VERSION_UNSUPPORTED"
+    assert excinfo.value.returncode == -2
+    assert MIN_CLI_REPO_VERSION in excinfo.value.stderr
+    # Only the version probe ran — the target data command never spawned.
+    assert _spawned_arg_lists(fake) == [["version", "--json"]]
+
+    # Failures are never cached: the next request measures again.
+    with pytest.raises(CLIError):
+        await runner.run_json(["search", "--compact", "--json"])
+    assert _spawned_arg_lists(fake) == [["version", "--json"], ["version", "--json"]]
+
+
+@pytest.mark.asyncio
+async def test_gate_fails_closed_on_unparseable_cli_version(monkeypatch) -> None:
+    fake = FakeSubprocess(results=[(0, json.dumps({"package_version": "dev"}).encode())])
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    with pytest.raises(CLIError) as excinfo:
+        await runner.run_json(["brief", "--view", "day", "--json"])
+    assert excinfo.value.code == "CLI_VERSION_INVALID"
+    assert excinfo.value.returncode == -2
+    assert _spawned_arg_lists(fake) == [["version", "--json"]]
+
+
+@pytest.mark.asyncio
+async def test_gate_propagates_probe_failures_without_caching(monkeypatch) -> None:
+    """A spawn failure surfaces the real CLIError (CLI_UNAVAILABLE) and probes again next time."""
+    fake = FakeSubprocess(
+        results=[FileNotFoundError(2, "No such file or directory", "life-index")]
+    )
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    monkeypatch.setattr(cli_runner_module.shutil, "which", lambda name: None)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    with pytest.raises(CLIError) as excinfo:
+        await runner.run_json(["search", "--compact", "--json"])
+    assert excinfo.value.code == "CLI_UNAVAILABLE"
+    with pytest.raises(CLIError):
+        await runner.run_json(["search", "--compact", "--json"])
+    assert len(fake.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_gate_success_is_cached_for_ttl(monkeypatch) -> None:
+    fake = FakeSubprocess(
+        results=[
+            (0, json.dumps(_version_payload("2.1.0")).encode()),
+            (0, b'{"ok": true}'),
+            (0, b'{"ok": true}'),
+        ]
+    )
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    assert await runner.run_json(["search", "--compact", "--json"]) == {"ok": True}
+    assert await runner.run_json(["digest", "show", "--json", "--date", "2026-12-21"]) == {"ok": True}
+    # Exactly one version probe for both commands.
+    probes = [args for args in _spawned_arg_lists(fake) if args[:2] == ["version", "--json"]]
+    assert probes == [["version", "--json"]]
+
+
+@pytest.mark.asyncio
+async def test_gate_positive_cache_expires_after_ttl(monkeypatch) -> None:
+    fake = FakeSubprocess(
+        results=[
+            (0, json.dumps(_version_payload("2.1.0")).encode()),
+            (0, b'{"ok": true}'),
+            (0, json.dumps(_version_payload("2.1.0")).encode()),
+            (0, b'{"ok": true}'),
+        ]
+    )
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    await runner.run_json(["search", "--compact", "--json"])
+    cli_runner_module._compat_ok_at["life-index"] -= (
+        cli_runner_module._COMPAT_OK_TTL_SECONDS + 1
+    )
+    await runner.run_json(["search", "--compact", "--json"])
+    probes = [args for args in _spawned_arg_lists(fake) if args[:2] == ["version", "--json"]]
+    assert probes == [["version", "--json"], ["version", "--json"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["version"],
+        ["version", "--json"],
+        ["health"],
+        ["health", "--json"],
+        ["journal", "--help"],
+    ],
+)
+async def test_gate_skips_handshake_and_capability_probes(monkeypatch, args) -> None:
+    """Only exact known handshake/capability probe shapes skip the gate."""
+    fake = FakeSubprocess(stdout=b"{}")
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    await runner.run_json(args)
+    # The target command ran directly — no pre-probe was spawned.
+    assert _spawned_arg_lists(fake) == [args]
+
+
+@pytest.mark.asyncio
+async def test_gate_does_not_exempt_user_query_containing_dash_h(monkeypatch) -> None:
+    """A user-supplied ``-h`` / ``--help`` argument value never bypasses the gate."""
+    fake = FakeSubprocess(results=[(0, json.dumps(_incompatible_cli_version_payload()).encode())])
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    with pytest.raises(CLIError) as excinfo:
+        await runner.run_json(["index-tree", "shadow", "--query", "-h", "--json"])
+    assert excinfo.value.code == "CLI_VERSION_UNSUPPORTED"
+    assert _spawned_arg_lists(fake) == [["version", "--json"]]
+
+
+@pytest.mark.asyncio
+async def test_gate_probe_failure_strips_stdout_from_diagnostic_helper(monkeypatch) -> None:
+    """A failing ``version --json`` stdout must never be parsed as a diagnostic envelope."""
+    fake = FakeSubprocess(results=[(1, b'{"package_version": "fail"}')])
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    fallback = {"success": False, "error": "data-audit-unavailable"}
+    result = await cli_runner_module.run_diagnostic_json(
+        runner, ["health", "--data-audit", "--json"], fallback
+    )
+    assert result == fallback
+    assert _spawned_arg_lists(fake) == [["version", "--json"]]
+
+
+@pytest.mark.asyncio
+async def test_gate_cancelling_one_waiter_does_not_cancel_shared_probe(monkeypatch) -> None:
+    """Cancelling one concurrent caller never kills the single-flight probe for others."""
+    fake = FakeSubprocess(
+        results=[
+            (0, json.dumps(_version_payload("2.1.0")).encode()),
+            (0, b'{"ok": true}'),
+        ],
+        sleep=0.05,
+    )
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    first = asyncio.create_task(runner.run_json(["search", "--compact", "--json"]))
+    second = asyncio.create_task(runner.run_json(["search", "--compact", "--json"]))
+    await asyncio.sleep(0.01)
+    first.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert await second == {"ok": True}
+
+
+def test_cli_error_table_maps_version_gate_codes_as_zero_commit() -> None:
+    for code in ("CLI_VERSION_UNSUPPORTED", "CLI_VERSION_INVALID"):
+        mapped = map_cli_error(CLIError(-2, "too old", "", code=code))
+        assert mapped.code == code
+        assert mapped.http_status == 503
+        assert mapped.zero_commit is True
+
+
+@pytest.mark.asyncio
+async def test_gate_guards_health_data_audit_probe(monkeypatch) -> None:
+    """``health --data-audit`` is a data surface, NOT a bare health probe."""
+    fake = FakeSubprocess(results=[(0, json.dumps(_incompatible_cli_version_payload()).encode())])
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    with pytest.raises(CLIError) as excinfo:
+        await runner.run_json(["health", "--data-audit", "--json"])
+    assert excinfo.value.code == "CLI_VERSION_UNSUPPORTED"
+    assert _spawned_arg_lists(fake) == [["version", "--json"]]
+
+
+@pytest.mark.asyncio
+async def test_gate_version_probe_uses_the_health_timeout(monkeypatch) -> None:
+    """The cold-start probe gets ``health_timeout``, the target command the read timeout."""
+    fake = FakeSubprocess(
+        results=[
+            (0, json.dumps(_version_payload("2.1.0")).encode()),
+            (0, b"{}"),
+        ]
+    )
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index", health_timeout=45.0)
+
+    await runner.run_json(["index", "--check", "--json"])
+    assert fake.calls[0]["timeout"] == 45.0
+    assert fake.calls[1]["timeout"] == runner.timeout
+
+
+@pytest.mark.asyncio
+async def test_gate_coalesces_concurrent_probes_into_one(monkeypatch) -> None:
+    fake = FakeSubprocess(
+        results=[(0, json.dumps(_version_payload("2.1.0")).encode())]
+        + [(0, b'{"ok": true}') for _ in range(6)],
+        sleep=0.02,
+    )
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    results = await asyncio.gather(
+        *[runner.run_json(["search", "--compact", "--json"]) for _ in range(6)]
+    )
+    assert results == [{"ok": True}] * 6
+    probes = [args for args in _spawned_arg_lists(fake) if args[:2] == ["version", "--json"]]
+    assert probes == [["version", "--json"]]
+    assert len(fake.calls) == 7
+
+
+@pytest.mark.asyncio
+async def test_gate_concurrent_requests_share_one_incompatible_verdict(monkeypatch) -> None:
+    fake = FakeSubprocess(
+        results=[(0, json.dumps(_incompatible_cli_version_payload()).encode())],
+        sleep=0.02,
+    )
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    outcomes = await asyncio.gather(
+        *[runner.run_json(["search", "--compact", "--json"]) for _ in range(4)],
+        return_exceptions=True,
+    )
+    assert all(
+        isinstance(outcome, CLIError) and outcome.code == "CLI_VERSION_UNSUPPORTED"
+        for outcome in outcomes
+    )
+    probes = [args for args in _spawned_arg_lists(fake) if args[:2] == ["version", "--json"]]
+    assert probes == [["version", "--json"]]
+
+
+@pytest.mark.asyncio
+async def test_gate_blocks_writes_on_incompatible_cli(monkeypatch) -> None:
+    """The write channel is gated before the write lock and before any spawn."""
+    fake = FakeSubprocess(results=[(0, json.dumps(_incompatible_cli_version_payload()).encode())])
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    with pytest.raises(CLIError) as excinfo:
+        await runner.run_write_json(["write", "--compact", "--json"])
+    assert excinfo.value.code == "CLI_VERSION_UNSUPPORTED"
+    assert _spawned_arg_lists(fake) == [["version", "--json"]]
+    # Every spawn carried the probe's hard timeout — no timeout=None write ran.
+    assert all(call["timeout"] is not None for call in fake.calls)
+
+
+@pytest.mark.asyncio
+async def test_gate_blocks_data_file_writes_on_incompatible_cli(monkeypatch) -> None:
+    fake = FakeSubprocess(results=[(0, json.dumps(_incompatible_cli_version_payload()).encode())])
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    with pytest.raises(CLIError):
+        await runner.run_write_with_data_file(
+            ["fragment", "add", "--compact", "--json"], {"text": "x"}
+        )
+    assert _spawned_arg_lists(fake) == [["version", "--json"]]
+
+
+@pytest.mark.asyncio
+async def test_gate_guards_media_byte_reads(monkeypatch) -> None:
+    fake = FakeSubprocess(results=[(0, json.dumps(_incompatible_cli_version_payload()).encode())])
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    with pytest.raises(CLIError) as excinfo:
+        await runner.run_bytes(commands.attachment_inspect_args("Journals/a.jpg"))
+    assert excinfo.value.code == "CLI_VERSION_UNSUPPORTED"
+    assert _spawned_arg_lists(fake) == [["version", "--json"]]
+
+
+@pytest.mark.asyncio
+async def test_mark_and_clear_compatibility_cache(monkeypatch) -> None:
+    fake = FakeSubprocess(stdout=b'{"ok": true}')
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index")
+
+    mark_cli_compatible("life-index")
+    await runner.run_json(["search", "--compact", "--json"])
+    assert _spawned_arg_lists(fake)[0] == ["search", "--compact", "--json"]  # no probe
+
+    clear_compatibility_cache()
+    with pytest.raises(CLIError) as excinfo:
+        await runner.run_json(["search", "--compact", "--json"])
+    # `{"ok": true}` carries no version → unparseable → refused.
+    assert excinfo.value.code == "CLI_VERSION_INVALID"
+    assert _spawned_arg_lists(fake)[1] == ["version", "--json"]
 
 
 def test_redact_args_for_log_redacts_locator_and_content_flags() -> None:
@@ -1548,7 +1940,7 @@ async def test_handshake_healthy_v2() -> None:
     # checks preserved verbatim including read-only suggested_command
     assert result["checks"][1]["suggested_command"].startswith("life-index index --check")
     # probe order: version first, health second with the long cold-start budget
-    assert runner.calls == [(["version", "--json"], None), (["health", "--json"], 30.0)]
+    assert runner.calls == [(["version", "--json"], 30.0), (["health", "--json"], 30.0)]
 
 
 @pytest.mark.asyncio
@@ -1575,7 +1967,7 @@ async def test_handshake_fails_closed_below_floor_without_data_endpoints() -> No
     assert result["error"]["code"] == "CLI_VERSION_UNSUPPORTED"
     assert MIN_CLI_REPO_VERSION in result["error"]["message"]
     # reader-first: NO data endpoint was ever called
-    assert runner.calls == [(["version", "--json"], None)]
+    assert runner.calls == [(["version", "--json"], 30.0)]
 
 
 @pytest.mark.asyncio
@@ -1595,7 +1987,7 @@ async def test_handshake_fails_closed_on_every_2_0_x_cli(repo_version: str) -> N
     assert MIN_CLI_REPO_VERSION in result["error"]["message"]
     assert result["health"] is None
     # reader-first: NO health or data endpoint was ever called
-    assert runner.calls == [(["version", "--json"], None)]
+    assert runner.calls == [(["version", "--json"], 30.0)]
 
 
 @pytest.mark.asyncio
@@ -1612,7 +2004,7 @@ async def test_handshake_accepts_cli_at_or_above_2_1_0_floor(repo_version: str) 
     assert result["upgrade_required"] is False
     assert result["repo_version"] == repo_version
     assert result["minimum_repo_version"] == "2.1.0"
-    assert runner.calls == [(["version", "--json"], None), (["health", "--json"], 30.0)]
+    assert runner.calls == [(["version", "--json"], 30.0), (["health", "--json"], 30.0)]
 
 
 @pytest.mark.asyncio
@@ -1662,7 +2054,7 @@ async def test_handshake_cli_unavailable() -> None:
     assert result["status"] == "unavailable"
     assert result["compatible"] is False
     assert result["cli_available"] is False
-    assert runner.calls == [(["version", "--json"], None)]
+    assert runner.calls == [(["version", "--json"], 30.0)]
 
 
 @pytest.mark.asyncio
@@ -1804,6 +2196,37 @@ async def test_handshake_scrubs_host_paths_from_health_payload() -> None:
         assert fragment not in serialized
 
 
+@pytest.mark.asyncio
+async def test_handshake_warms_the_shared_compatibility_gate(monkeypatch) -> None:
+    """A successful handshake version probe primes CLIRunner's gate: the next
+    data command spawns its target directly, with no second version probe."""
+    fake = FakeSubprocess(
+        results=[
+            (0, json.dumps(_version_payload("2.1.0")).encode()),
+            (0, json.dumps(_health_payload()).encode()),
+            (0, b"usage: life-index journal [-h] {get,batch-get,list}"),
+            (0, json.dumps({"success": True}).encode()),
+        ]
+    )
+    monkeypatch.setattr(cli_runner_module.subprocess, "run", fake)
+    clear_compatibility_cache()
+    runner = CLIRunner(command="life-index-warm-probe")
+
+    result = await run_handshake(runner)
+    assert result["status"] == "ok"
+
+    payload = await runner.run_json(["index", "--check", "--json"])
+    assert payload == {"success": True}
+    # Exactly one version probe (the handshake's own) for the whole flow.
+    probes = [
+        call["cmd"][1:]
+        for call in fake.calls
+        if call["cmd"][1:3] == ["version", "--json"]
+    ]
+    assert probes == [["version", "--json"]]
+    assert fake.calls[-1]["cmd"][1:] == ["index", "--check", "--json"]
+
+
 # ---------------------------------------------------------------------------
 # security
 # ---------------------------------------------------------------------------
@@ -1852,14 +2275,184 @@ def test_loopback_origin() -> None:
     assert not is_loopback_origin("http://127.0.0.1.evil.com:5173", allowed)
 
 
-def test_path_classifiers() -> None:
-    assert is_local_only_control_path("/api/public-link/start")
-    assert is_local_only_control_path("/api/system/config")
-    assert not is_local_only_control_path("/api/public-links")  # prefix guard
-    assert not is_local_only_control_path("/api/journals")
-    assert is_ai_route_path("/api/host-agent/query")
-    assert is_ai_route_path("/api/ask/stream")
-    assert not is_ai_route_path("/api/askx")
+def test_security_exposes_no_url_prefix_tables() -> None:
+    """Security posture is declarative route metadata, not prefix tables."""
+    import backend.core.security as security
+
+    assert not hasattr(security, "_LOCAL_ONLY_CONTROL_PREFIXES")
+    assert not hasattr(security, "_AI_ROUTE_PREFIXES")
+    assert not hasattr(security, "is_local_only_control_path")
+    assert not hasattr(security, "is_ai_route_path")
+
+
+def test_route_posture_decorator_declares_explicit_posture() -> None:
+    from fastapi import APIRouter
+    from fastapi.routing import APIRoute
+
+    router = APIRouter()
+
+    @router.get("/explicit")
+    @route_posture(RoutePosture.LOCAL_ONLY_CONTROL)
+    async def explicit() -> dict:
+        return {}
+
+    @router.get("/plain")
+    async def plain() -> dict:
+        return {}
+
+    routes = {
+        route.path: route for route in router.routes if isinstance(route, APIRoute)
+    }
+    assert get_route_posture(routes["/explicit"]) is RoutePosture.LOCAL_ONLY_CONTROL
+    assert get_route_posture(routes["/plain"]) is None
+
+
+def test_apply_router_posture_respects_overrides_and_survives_include_router() -> None:
+    from fastapi import APIRouter, FastAPI
+    from fastapi.routing import APIRoute
+
+    router = APIRouter(prefix="/v1/demo")
+
+    @router.get("/default")
+    async def default_route() -> dict:
+        return {}
+
+    @router.get("/override")
+    @route_posture(RoutePosture.LOCAL_ONLY_CONTROL)
+    async def override_route() -> dict:
+        return {}
+
+    apply_router_posture(router, RoutePosture.REMOTE_DATA)
+
+    local = {
+        route.path: get_route_posture(route)
+        for route in router.routes
+        if isinstance(route, APIRoute)
+    }
+    assert local["/v1/demo/default"] is RoutePosture.REMOTE_DATA
+    assert local["/v1/demo/override"] is RoutePosture.LOCAL_ONLY_CONTROL
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    mounted = {
+        route.path: get_route_posture(route)
+        for route in app.routes
+        if isinstance(route, APIRoute)
+    }
+    assert mounted["/api/v1/demo/default"] is RoutePosture.REMOTE_DATA
+    assert mounted["/api/v1/demo/override"] is RoutePosture.LOCAL_ONLY_CONTROL
+
+
+def _posture_probe_app():
+    from fastapi import APIRouter, FastAPI
+
+    router = APIRouter()
+
+    @router.get("/data")
+    @route_posture(RoutePosture.REMOTE_DATA)
+    async def data() -> dict:
+        return {}
+
+    @router.get("/control")
+    @route_posture(RoutePosture.LOCAL_ONLY_CONTROL)
+    async def control() -> dict:
+        return {}
+
+    @router.post("/control-write")
+    @route_posture(RoutePosture.LOCAL_ONLY_CONTROL)
+    async def control_write() -> dict:
+        return {}
+
+    @router.get("/ai")
+    @route_posture(RoutePosture.AI_REMOTE)
+    async def ai_get() -> dict:
+        return {}
+
+    @router.post("/ai")
+    @route_posture(RoutePosture.AI_REMOTE)
+    async def ai_post() -> dict:
+        return {}
+
+    @router.get("/mixed")
+    @route_posture(RoutePosture.REMOTE_DATA)
+    async def mixed_get() -> dict:
+        return {}
+
+    @router.post("/mixed")
+    @route_posture(RoutePosture.AI_REMOTE)
+    async def mixed_post() -> dict:
+        return {}
+
+    @router.get("/mixed-local-ai")
+    @route_posture(RoutePosture.LOCAL_ONLY_CONTROL)
+    async def mixed_local_get() -> dict:
+        return {}
+
+    @router.post("/mixed-local-ai")
+    @route_posture(RoutePosture.AI_REMOTE)
+    async def mixed_local_post() -> dict:
+        return {}
+
+    @router.get("/unclassified")
+    async def unclassified() -> dict:
+        return {}
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    return app
+
+
+def _http_scope(method: str, path: str) -> dict[str, Any]:
+    return {"type": "http", "method": method, "path": path, "root_path": ""}
+
+
+def test_resolve_route_posture_full_and_no_match() -> None:
+    app = _posture_probe_app()
+
+    assert resolve_route_posture(
+        app.routes, _http_scope("GET", "/api/data")
+    ) == (True, RoutePosture.REMOTE_DATA)
+    assert resolve_route_posture(
+        app.routes, _http_scope("GET", "/api/control")
+    ) == (True, RoutePosture.LOCAL_ONLY_CONTROL)
+    assert resolve_route_posture(
+        app.routes, _http_scope("GET", "/api/ai")
+    ) == (True, RoutePosture.AI_REMOTE)
+    assert resolve_route_posture(
+        app.routes, _http_scope("GET", "/api/unclassified")
+    ) == (True, None)
+    assert resolve_route_posture(
+        app.routes, _http_scope("GET", "/api/nope")
+    ) == (False, None)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "expected_posture"),
+    [
+        # Wrong method on REMOTE_DATA stays remote data (still auth-gated).
+        ("DELETE", "/api/data", RoutePosture.REMOTE_DATA),
+        # Wrong method on a local-only route fails closed to local-only.
+        ("DELETE", "/api/control", RoutePosture.LOCAL_ONLY_CONTROL),
+        ("GET", "/api/control-write", RoutePosture.LOCAL_ONLY_CONTROL),
+        # Wrong method on an AI route resolves AI_REMOTE.
+        ("PUT", "/api/ai", RoutePosture.AI_REMOTE),
+        # Mixing AI with remote data on the same path stays AI.
+        ("PUT", "/api/mixed", RoutePosture.AI_REMOTE),
+        # Mixing local-only with anything is local-only (strictest wins).
+        ("PUT", "/api/mixed-local-ai", RoutePosture.LOCAL_ONLY_CONTROL),
+        # Unclassified partial matches fail closed as local-only.
+        ("DELETE", "/api/unclassified", RoutePosture.LOCAL_ONLY_CONTROL),
+    ],
+)
+def test_resolve_route_posture_partial_matches_fail_closed(
+    method: str, path: str, expected_posture: RoutePosture
+) -> None:
+    app = _posture_probe_app()
+
+    assert resolve_route_posture(app.routes, _http_scope(method, path)) == (
+        True,
+        expected_posture,
+    )
 
 
 @pytest.mark.parametrize(
@@ -2301,20 +2894,217 @@ def test_scrub_host_paths_any_root_any_case_and_spaced_segments(raw: str, expect
 
 
 def test_reader_scrub_preserves_user_prose_while_dropping_host_paths() -> None:
-    """Reader projection drops ``path`` keys without mangling user prose routes or Q:/A: text."""
-    from backend.features.reader.router import _scrub_host_path
+    """Entry redaction drops ``path`` and rewrites locator fields, never user prose."""
+    from backend.core import redact_entry_payload
 
     raw = {
         "path": r"D:\Sample Workspace\Life-Index\Journals\2026\12\digest.md",
+        "rel_path": r"D:\Sample Workspace\Life-Index\Journals\2026\12\a.md",
         "title": "Q: /home 页面的体验复盘",
         "content": "/home 页面的体验复盘\n\n今天优化了 /api/v1/health 和 /maintenance/health 接口。",
+        "tags": ["/api/v1/health", "read/write"],
+        "location": "/srv/www",
+        "trip_note": "walked near /opt/tools and C:\\Notes",
         "diagnostic_note": r"loaded from C:\Users\A B\Life-Index\.index",
+        "attachments": [
+            r"C:\Users\A B\Pictures\x.jpg",
+            {
+                "path": r"D:\Sample Workspace\Life-Index\attachments\2026\12\photo.jpg",
+                "raw_path": r"D:\Sample Workspace\Life-Index\attachments\2026\12\photo.jpg",
+                "source_path": "/Users/alice/Pictures/y.jpg",
+                "description": "/etc/hosts 截图",
+            },
+            {
+                "path": r"C:\Users\alice\Desktop\outside.jpg",
+                "description": "外部图片说明",
+            },
+        ],
+        "digest": {
+            "body": "/var/log/app.log 里的报错",
+            "inputs": [{"id": "1", "path": "/Users/alice/secret.md"}],
+            "descriptive": {"title": "/opt/tools 整理", "people": ["/home"]},
+            "scan": {
+                "sources": {"unreadable_paths": ["/Users/alice/locked.md"]},
+                "skipped": [
+                    {"path": "Journals/2026/04/a.md"},
+                    {"path": r"D:\Sample Workspace\Life-Index\Journals\2026\04\b.md"},
+                ],
+            },
+        },
     }
-    cleaned = _scrub_host_path(raw)
-    assert "path" not in cleaned
-    assert cleaned["title"] == raw["title"]
-    assert cleaned["content"] == raw["content"]
-    assert cleaned["diagnostic_note"] == "loaded from <redacted-path>"
+
+    assert redact_entry_payload(raw) == {
+        "rel_path": "Journals/2026/12/a.md",
+        "title": raw["title"],
+        "content": raw["content"],
+        "tags": raw["tags"],
+        "location": raw["location"],
+        "trip_note": raw["trip_note"],
+        "diagnostic_note": "loaded from <redacted-path>",
+        "attachments": [
+            "<redacted-path>",
+            {
+                "path": "attachments/2026/12/photo.jpg",
+                "raw_path": "attachments/2026/12/photo.jpg",
+                "source_path": "<redacted-path>",
+                "description": "/etc/hosts 截图",
+            },
+            {
+                "description": "外部图片说明",
+            },
+        ],
+        "digest": {
+            "body": raw["digest"]["body"],
+            "inputs": [{"id": "1"}],
+            "descriptive": raw["digest"]["descriptive"],
+            "scan": {
+                "sources": {"unreadable_paths": ["<redacted-path>"]},
+                "skipped": [
+                    {"path": "Journals/2026/04/a.md"},
+                    {"path": "Journals/2026/04/b.md"},
+                ],
+            },
+        },
+    }
+    assert raw["rel_path"].startswith("D:"), "the CLI payload itself is not mutated"
+
+
+def test_redact_entry_payload_handles_file_uris_drive_relative_and_digest_paths() -> None:
+    """file: URIs and Windows drive-relative paths never leak; digest/metadata stay intact."""
+    from backend.core.host_paths import redact_entry_payload
+
+    raw = {
+        "rel_path": "Journals/2026/04/a.md",
+        "metadata": {
+            "message": "/etc/hosts 是用户自定义 frontmatter 字段",
+            "origin": "Q: why did it rain?",
+            "attachments": [
+                {"path": "file:///D:/SecretHost/Life-Index/attachments/2026/04/ok.jpg"},
+                {"path": "file:///D:/SecretHost/private/leak.jpg"},
+                {"path": "file://evil-host/share/attachments/2026/04/unc.jpg"},
+                {"path": r"C:SecretHost\rel.jpg"},
+            ],
+        },
+        "attachments": [
+            {
+                "path": "file:///D:/SecretHost/private/leak.jpg",
+                "raw_path": "file:///D:/SecretHost/private/leak.jpg",
+                "source_url": "file:///D:/SecretHost/private/leak.jpg",
+            },
+            {
+                "path": "file:///D:/SecretHost/Life-Index/attachments/2026/04/ok%201.jpg",
+                "raw_path": r"C:SecretHost\rel.jpg",
+                "source_url": "https://example.com/photo.jpg",
+            },
+        ],
+        "stale_reasons": [
+            {"reason": "reply_added", "path": "Journals/2026/04/reply.md"},
+            {"reason": "host_ref", "path": "file:///D:/SecretHost/private/leak.md"},
+        ],
+        "replies": [
+            {
+                "id": "r1",
+                "path": "Journals/2026/04/reply.md",
+                "content": "回复正文提到 /etc/hosts",
+            },
+            {
+                "id": "r2",
+                "path": r"D:\SecretHost\private\outside.md",
+                "content": "外链回复",
+            },
+        ],
+    }
+
+    redacted = redact_entry_payload(raw)
+    assert redacted["metadata"]["message"] == "/etc/hosts 是用户自定义 frontmatter 字段"
+    assert redacted["metadata"]["origin"] == "Q: why did it rain?"
+    assert redacted["metadata"]["attachments"] == [
+        {"path": "attachments/2026/04/ok.jpg"},
+        {},
+        {},
+        {},
+    ]
+    assert redacted["attachments"] == [
+        {"raw_path": "<redacted-path>", "source_url": "<redacted-path>"},
+        {
+            "path": "attachments/2026/04/ok 1.jpg",
+            "raw_path": "<redacted-path>",
+            "source_url": "https://example.com/photo.jpg",
+        },
+    ]
+    assert redacted["stale_reasons"] == [
+        {"reason": "reply_added", "path": "Journals/2026/04/reply.md"},
+        {"reason": "host_ref", "path": "<redacted-path>"},
+    ]
+    assert redacted["replies"] == [
+        {
+            "id": "r1",
+            "path": "Journals/2026/04/reply.md",
+            "content": "回复正文提到 /etc/hosts",
+        },
+        {"id": "r2", "content": "外链回复"},
+    ]
+    assert "SecretHost" not in json.dumps(redacted)
+    assert "evil-host" not in json.dumps(redacted)
+
+
+@pytest.mark.parametrize(
+    "root",
+    ["etc", "home", "Users", "tmp", "var", "mnt", "opt", "root", "srv", "data", "Volumes", "private"],
+)
+def test_contains_local_host_path_detects_bare_system_roots(root: str) -> None:
+    assert contains_local_host_path(f"看看 /{root} 下面") == [f"/{root}"]
+
+
+def test_temp_io_private_temp_file_is_byte_exact_and_never_overwrites(tmp_path) -> None:
+    raw = b"\x00\r\n\x1a\xff" * 1000
+    path = write_private_temp_file(str(tmp_path), "a.bin", raw)
+    assert path == os.path.join(str(tmp_path), "a.bin")
+    assert (tmp_path / "a.bin").read_bytes() == raw
+    with pytest.raises(FileExistsError):
+        write_private_temp_file(str(tmp_path), "a.bin", b"other")
+    assert (tmp_path / "a.bin").read_bytes() == raw
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ('{"success": true}', {"success": True}),
+        ("[1, 2]", None),
+        ("not json", None),
+        ("", None),
+    ],
+)
+def test_temp_io_read_json_sidecar(tmp_path, raw: str, expected: object) -> None:
+    sidecar = tmp_path / "meta.json"
+    sidecar.write_text(raw, encoding="utf-8")
+    assert read_json_sidecar(str(sidecar), max_bytes=1024) == expected
+
+
+def test_temp_io_read_json_sidecar_rejects_missing_and_truncated(tmp_path, monkeypatch) -> None:
+    assert read_json_sidecar(str(tmp_path / "missing.json"), max_bytes=1024) is None
+    sidecar = tmp_path / "meta.json"
+    sidecar.write_text('{"success": true}', encoding="utf-8")
+    assert read_json_sidecar(str(sidecar), max_bytes=5) is None
+    # Valid JSON prefix followed by bytes past max_bytes must fail closed.
+    oversized = tmp_path / "oversized.json"
+    oversized.write_text('{"ok":1}TRAILING', encoding="utf-8")
+    assert read_json_sidecar(str(oversized), max_bytes=8) is None
+    # Simulated short reads assemble cleanly across chunks.
+    real_read = os.read
+    monkeypatch.setattr(os, "read", lambda fd, n: real_read(fd, min(n, 3)))
+    assert read_json_sidecar(str(sidecar), max_bytes=1024) == {"success": True}
+
+
+def test_temp_io_read_executable_shim_bytes_is_capped(tmp_path) -> None:
+    shim = tmp_path / "life-index.cmd"
+    shim.write_bytes(b"@echo off\r\n\x1a" + b"x" * 5000)
+    data = read_executable_shim_bytes(str(shim))
+    assert data is not None
+    assert len(data) == 4096
+    assert data.startswith(b"@echo off\r\n\x1a")
+    assert read_executable_shim_bytes(str(shim), max_bytes=3) == b"@ec"
+    assert read_executable_shim_bytes(str(tmp_path / "missing.cmd")) is None
 
 
 @pytest.mark.asyncio

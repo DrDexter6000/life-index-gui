@@ -112,7 +112,7 @@ Prerequisites:
 - Python 3.11-3.13 (`pydantic-core` / `Pillow` wheels are not yet available for Python 3.14 in this pinned dependency set)
 - Life Index CLI `v2.1.0+` installed and runnable locally (optional `pillow-heif` for HEIC preview derivation)
 - Optional: a host agent for Orbit AI+ grounded answers
-- Optional: `cloudflared` for temporary authenticated phone access in v1.0 (long-term Tailscale Serve / custom HTTPS pairing is planned for v1.1)
+- Optional, for phone access: Tailscale Serve or your own HTTPS reverse proxy for long-term pairing; `cloudflared` for temporary access
 
 ```bash
 git clone https://github.com/DrDexter6000/life-index-gui.git
@@ -176,7 +176,37 @@ npm run gui-upgrade:apply
 
 ## Remote & Temporary Phone Access
 
-Mobile remote access in v1.0 runs over the **temporary `cloudflared` Quick Tunnel only** (top-right Public Link or `npm run remote-link:start`, one-time-code authenticated, no SSE relay, AI+ off by default). **Long-term Tailscale Serve / Custom HTTPS pairing with session revocation is planned for v1.1** under the unified RemoteSession architecture — `/maintenance/host-agent` honestly shows a "Planned · v1.1" note instead of minting unredeemable pairing codes (`POST /api/v1/remote/pair` fails closed with `501 REMOTE_PAIRING_PLANNED`). Unauthenticated LAN exposure and SSH/ngrok/frp paths remain unsupported; all local control and config-mutation endpoints fail closed on remote listeners.
+Phone access comes in two kinds of channel. Pairing and sessions are owned by one `backend/features/remote/` feature and its `RemoteSession` store:
+
+- **Long-term (Tailscale Serve / Custom HTTPS)**: generate a one-time pairing QR on the desktop at `/maintenance/host-agent`. The phone opens the link and trades the code at `/auth/exchange` for an `HttpOnly` session cookie (30 days by default), with Orbit AI+ available. The same page revokes every pairing code and session at once.
+- **Temporary (`cloudflared` Quick Tunnel)**: top-right Public Link or `npm run remote-link:start`, one-time-code authenticated, no SSE relay, AI+ off by default.
+
+Unauthenticated LAN exposure and SSH/ngrok/frp paths remain unsupported; all local control and config-mutation endpoints fail closed on remote listeners.
+
+### Long-Term Pairing (Tailscale Serve / Custom HTTPS)
+
+The phone must reach a **separate remote listener**, never the desktop service:
+
+```bash
+npm run build
+
+# Terminal 1: remote-facing backend (session auth on)
+LIFE_INDEX_REMOTE_AUTH_ENABLED=1 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8022
+# Windows PowerShell: $env:LIFE_INDEX_REMOTE_AUTH_ENABLED='1'; python -m uvicorn backend.main:app --host 127.0.0.1 --port 8022
+
+# Terminal 2: page server, forwarding /api, /auth and /attachments to that backend
+node scripts/mobile-acceptance-server.mjs --host 127.0.0.1 --port 5180 --backend http://127.0.0.1:8022
+
+# Terminal 3: point Tailscale Serve at the page server
+tailscale serve --bg 5180
+```
+
+- **Never** point Tailscale Serve or a reverse proxy at the desktop backend, or at a page server that proxies to it: the desktop listener has no session authentication.
+- Custom HTTPS: point your reverse proxy at the same page server, then enter its `https://` origin on the pairing page.
+- Run the desktop and the remote listener as the same OS user so they share `~/.life-index-gui/remote-sessions.json` (`LIFE_INDEX_REMOTE_STATE_PATH` overrides it; set it identically on both). The file holds only SHA-256 digests of pairing codes and session tokens.
+- The desktop endpoints are `POST /api/v1/remote/pair` and `POST /api/v1/remote/revoke`; both answer `403` on remote listeners.
+
+### Temporary Public Link (Quick Tunnel)
 
 Host agents and headless sessions can run:
 
@@ -193,10 +223,11 @@ tunnel TTL; `code_expires_at` is the short-lived one-time code expiry. Control
 operations remain local; the public tunnel reaches only the token-gated GUI data
 plane.
 
-Windows users can also use the bundled PowerShell helper to start the stable mobile stack, `cloudflared` Quick Tunnel, and one-time code:
+On Windows, a bundled PowerShell helper starts the stable mobile stack, `cloudflared` Quick Tunnel, and one-time code. Use it through the command below or the Public Link button in the GUI; the helper refuses to start without session auth arguments (`TUNNEL_AUTH_INVALID`), so do not run it directly:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-mobile-cloudflare-tunnel.ps1
+# Generates the auth values, then calls scripts/start-mobile-cloudflare-tunnel.ps1
+npm run remote-link:start
 ```
 
 Native Linux / WSL shells do not currently run this `.ps1` helper directly. If you need a manual `cloudflared` path, keep the same token-gated backend constraint and start three terminals:
@@ -205,11 +236,13 @@ Native Linux / WSL shells do not currently run this `.ps1` helper directly. If y
 # Terminal 1: generate temporary session values and start the backend
 SESSION_TOKEN="$(node -e "console.log(crypto.randomBytes(32).toString('base64url'))")"
 ONE_TIME_CODE="$(node -e "console.log(crypto.randomBytes(24).toString('base64url'))")"
+ISSUED_AT="$(node -e "console.log(Math.floor(Date.now() / 1000))")"
 CODE_EXPIRES_AT="$(node -e "console.log(Math.floor(Date.now() / 1000) + 600)")"
 printf 'Open /link?code=%s after cloudflared prints the public host\n' "$ONE_TIME_CODE"
 
 LIFE_INDEX_PUBLIC_LINK_SESSION_TOKEN="$SESSION_TOKEN" \
 LIFE_INDEX_PUBLIC_LINK_ONE_TIME_CODE="$ONE_TIME_CODE" \
+LIFE_INDEX_PUBLIC_LINK_ISSUED_AT="$ISSUED_AT" \
 LIFE_INDEX_PUBLIC_LINK_CODE_EXPIRES_AT="$CODE_EXPIRES_AT" \
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```

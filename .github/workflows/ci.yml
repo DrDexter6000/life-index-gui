@@ -17,6 +17,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: node scripts/generate-api-client.mjs --check
+      - run: node scripts/generate-api-client.test.mjs
       - run: node scripts/design-sync-check.mjs
       - run: node scripts/design-lint.mjs
       - run: npm run test

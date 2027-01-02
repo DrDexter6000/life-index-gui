@@ -17,11 +17,11 @@ imports sibling feature packages.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.core import (
     CLIRunner,
@@ -35,6 +35,7 @@ from backend.core import (
     search_compact_args,
 )
 from backend.core.commands.reader import BATCH_GET_MAX_ITEMS
+from backend.core.security import RoutePosture, apply_router_posture
 from backend.core.presentation import (
     best_entry_title,
     clean_body_lines,
@@ -110,15 +111,84 @@ class IndexTreeFilter(BaseModel):
 class IndexTreeNavigateRequest(BaseModel):
     """Body of ``POST /v1/search/index-tree/navigate``."""
 
+    # A misspelled or legacy field name must fail loudly, never widen the result.
+    model_config = ConfigDict(extra="forbid")
+
     date_from: str | None = None
     date_to: str | None = None
     filters: list[IndexTreeFilter] = Field(default_factory=list)
 
 
+# ── response models ─────────────────────────────────────────────────────────
+
+
+class SearchQueryResultEntry(BaseModel):
+    """One compact result: exactly the ``_ENTRY_FIELDS`` projection."""
+
+    entry_kind: Any = None
+    id: Any = None
+    rel_path: Any = None
+    title: Any = None
+    display_label: str | None = None
+    date: Any = None
+    snippet: Any = None
+    abstract: Any = None
+    topics: Any = None
+    moods: Any = None
+    people: Any = None
+    tags: Any = None
+    location: Any = None
+    project: Any = None
+    match_level: str | None = None
+    confidence: str | float | None = None
+    matched_wordings: list[str] = Field(default_factory=list)
+    matched_in: list[str] = Field(default_factory=list)
+    attachment_count: int | None = None
+
+
+class SearchQueryData(BaseModel):
+    """Projected compact search payload."""
+
+    results: list[SearchQueryResultEntry]
+    total: int
+    total_matches: int
+    has_more: bool
+    compact: Literal[True] = True
+    no_confident_match: bool = Field(default_factory=bool)
+    entity_expansion: Any = None
+    outside_filters: Any = None
+    warnings: Any = None
+    meta: Any = None
+
+
+class IndexTreeInnerData(BaseModel):
+    """Inner ``data`` object of an ``m31.index_tree.v1`` CLI payload."""
+
+    model_config = ConfigDict(extra="allow")
+
+    facets: dict[str, Any] = Field(default_factory=dict)
+    entries: list[dict[str, Any]] = Field(default_factory=list)
+    entry_pointers: list[str] = Field(default_factory=list)
+    digests: list[dict[str, Any]] = Field(default_factory=list)
+    freshness: dict[str, Any] = Field(default_factory=dict)
+
+
+class IndexTreeData(BaseModel):
+    """index-tree discover / navigate payload (``m31.index_tree.v1``), verbatim."""
+
+    model_config = ConfigDict(extra="allow")
+
+    schema_version: str
+    success: bool = Field(default_factory=bool)
+    command: str = Field(default_factory=str)
+    generated_at: str = Field(default_factory=str)
+    data: IndexTreeInnerData = Field(default_factory=IndexTreeInnerData)
+
+
 # ── routes ──────────────────────────────────────────────────────────────────
 
 
-@router.post("/query")
+@router.post("/query", response_model=APIResponse[SearchQueryData])
 async def search_query(
     body: SearchQueryRequest,
     runner: CLIRunner = Depends(get_cli_runner),
@@ -154,7 +224,7 @@ async def search_query(
     )
 
 
-@router.get("/index-tree/discover")
+@router.get("/index-tree/discover", response_model=APIResponse[IndexTreeData])
 async def index_tree_discover(
     date_from: str | None = Query(None),
     date_to: str | None = Query(None),
@@ -171,7 +241,7 @@ async def index_tree_discover(
     return await _run_index_tree(args, runner)
 
 
-@router.post("/index-tree/navigate")
+@router.post("/index-tree/navigate", response_model=APIResponse[IndexTreeData])
 async def index_tree_navigate(
     body: IndexTreeNavigateRequest,
     runner: CLIRunner = Depends(get_cli_runner),
@@ -442,3 +512,6 @@ def _cli_error_response(exc: CLIError) -> JSONResponse:
         status_code=mapped.http_status,
         content=APIResponse.error_response(mapped.code, mapped.message).model_dump(),
     )
+
+
+apply_router_posture(router, RoutePosture.REMOTE_DATA)

@@ -76,8 +76,7 @@ export function DigestLinkForm({ linkedPaths, pending, onAdd }: DigestLinkFormPr
           onClick={() => void submit()}
           data-testid="digest-link-add-button"
           disabled={!query.trim() || pending || searching}
-          className="cursor-pointer rounded-full border border-[var(--color-gold)]/40 px-4 py-2 text-xs text-[var(--color-gold)] transition-colors hover:border-[var(--color-gold)]/70 disabled:opacity-50"
-          style={{ fontFamily: 'var(--font-control)' }}
+          className="cursor-pointer rounded-full border border-[var(--color-gold)]/40 px-4 py-2 text-xs text-[var(--color-gold)] transition-colors hover:border-[var(--color-gold)]/70 disabled:opacity-50 font-control"
         >
           {t('digestRelatedSearch')}
         </button>
@@ -102,7 +101,7 @@ export function DigestLinkForm({ linkedPaths, pending, onAdd }: DigestLinkFormPr
                 onClick={() => void add(entry.relPath as string, entry)}
                 className="flex w-full cursor-pointer items-baseline gap-2 py-2 text-left text-sm text-[var(--color-primary)] transition-colors hover:text-[var(--color-gold)] disabled:opacity-50"
               >
-                <span className="shrink-0 text-xs text-[var(--color-muted)]" style={{ fontFamily: 'var(--font-order)' }}>
+                <span className="shrink-0 text-xs text-[var(--color-muted)] font-order">
                   {entry.date}
                 </span>
                 <span className="truncate">{entry.title}</span>

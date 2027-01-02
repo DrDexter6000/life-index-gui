@@ -30,12 +30,7 @@ function createWrapper() {
 }
 
 function mockFetchSuccess(data: unknown) {
-  return {
-    ok: true,
-    status: 200,
-    statusText: 'OK',
-    json: () => Promise.resolve({ ok: true, data, error: null }),
-  } as Response;
+  return new Response(JSON.stringify({ ok: true, data, error: null }), { status: 200 });
 }
 
 function mockFetchBare(data: unknown) {

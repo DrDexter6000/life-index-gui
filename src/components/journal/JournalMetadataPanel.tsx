@@ -44,8 +44,7 @@ function TagLinks({ tags }: { tags: string[] }) {
         <Link
           key={tag}
           to={`/recall?q=${encodeURIComponent(tag)}`}
-          className="px-3 py-1 bg-[var(--color-ether-surface-ghost)] text-[var(--color-cyan)] rounded-full text-xs border border-white/[0.06] transition-opacity duration-300 hover:opacity-80"
-          style={{ fontFamily: 'var(--font-order)' }}
+          className="px-3 py-1 bg-[var(--color-ether-surface-ghost)] text-[var(--color-cyan)] rounded-full text-xs border border-white/[0.06] transition-opacity duration-300 hover:opacity-80 font-order"
         >
           #{tag}
         </Link>

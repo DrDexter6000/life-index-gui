@@ -74,7 +74,7 @@ describe('PublicLinkExchange', () => {
   });
 
   it('does not blame the code when the computer cannot be reached', async () => {
-    mocks.publicLinkAPI.exchange.mockRejectedValue(Object.assign(new Error('Failed to fetch'), { code: 'HTTP_ERROR' }));
+    mocks.publicLinkAPI.exchange.mockRejectedValue(new TypeError('Failed to fetch'));
     renderAt('/link?code=abc123');
     expect(await screen.findByRole('alert')).toHaveTextContent('网络连接失败');
   });
@@ -85,5 +85,19 @@ describe('PublicLinkExchange', () => {
     expect(await screen.findByText(/请输入一次性码/)).toBeInTheDocument();
     expect(mocks.publicLinkAPI.exchange).not.toHaveBeenCalled();
     expect(screen.getByTestId('current-location')).toHaveTextContent('/link');
+  });
+
+  it('explains clearly when a user opens /link on the desktop backend', async () => {
+    mocks.publicLinkAPI.exchange.mockRejectedValue(
+      Object.assign(new Error('Public link auth is not configured'), {
+        code: 'PUBLIC_LINK_AUTH_NOT_CONFIGURED',
+      }),
+    );
+
+    renderAt('/link');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'any-code' } });
+    fireEvent.click(screen.getByRole('button', { name: '连接' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('这里是电脑端，无需配对；请用手机打开配对链接。');
   });
 });

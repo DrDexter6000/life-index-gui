@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,10 +7,14 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const readSource = (path) => readFileSync(join(repoRoot, path), 'utf8');
 
 const packageJson = JSON.parse(readSource('package.json'));
+const stylesheets = readdirSync(join(repoRoot, 'src/styles'))
+  .filter((name) => name.endsWith('.css'))
+  .map((name) => `src/styles/${name}`);
+assert.ok(stylesheets.includes('src/styles/tailwind.css'), 'the stylesheet entry must exist');
 const runtimeSources = [
   ['index.html', readSource('index.html')],
   ['src/main.tsx', readSource('src/main.tsx')],
-  ['src/styles/tailwind.css', readSource('src/styles/tailwind.css')],
+  ...stylesheets.map((path) => [path, readSource(path)]),
 ];
 
 assert.equal(

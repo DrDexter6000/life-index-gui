@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { globSync } from 'node:fs';
 import { resolve, relative } from 'node:path';
+import { maskCssComments, readStyleDirectory } from './read-app-styles';
 
 /**
  * @vitest-environment node
@@ -61,6 +62,12 @@ const JUSTIFIED_EXCEPTIONS: Record<string, string[]> = {
   // MonthlyHeatmap data palette
   'src/components/archives/MonthlyHeatmap.tsx': ['#ffe792', '#85fff2', '#ffb4a6', '#e8eaf0', '#818695'],
 };
+
+/**
+ * Pure black/white literals that stylesheet partials use as mask alpha channels
+ * and legibility shadows. Every other color there must come from a token.
+ */
+const CSS_MASK_LITERALS = new Set(['#000', '#fff']);
 
 /**
  * Regex to match hex color patterns: #RGB, #RRGGBB, #RRGGBBAA
@@ -125,6 +132,22 @@ describe('No Hardcoded Hex Colors', () => {
       }
     });
   }
+
+  const partials = [...readStyleDirectory()].filter(
+    ([name]) => !TOKEN_DEFINITION_FILES.has(`src/styles/${name}`),
+  );
+
+  it.each(partials)('src/styles/%s should take its colors from tokens', (_name, css) => {
+    const violations = maskCssComments(css)
+      .split('\n')
+      .flatMap((line, index) =>
+        Array.from(line.matchAll(HEX_COLOR_RE), (match) => match[0])
+          .filter((hex) => !CSS_MASK_LITERALS.has(hex.toLowerCase()))
+          .map((hex) => `  Line ${index + 1}: ${hex}`),
+      );
+
+    expect(violations).toEqual([]);
+  });
 
   it('should have at least some source files to check', () => {
     expect(checkableFiles.length).toBeGreaterThan(0);

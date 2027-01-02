@@ -95,7 +95,7 @@ function ExifFact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline gap-2">
       <dt>{label}</dt>
-      <dd className="text-[var(--color-primary)]" style={{ fontFamily: 'var(--font-order)' }}>{children}</dd>
+      <dd className="text-[var(--color-primary)] font-order">{children}</dd>
     </div>
   );
 }
@@ -124,10 +124,12 @@ export function MediaLightbox({
   const [dragging, setDragging] = useState(false);
   const dragRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const frameRef = useRef<HTMLDivElement>(null);
+  const pictureAreaRef = useRef<HTMLDivElement>(null);
+  const prevNavRef = useRef<HTMLButtonElement>(null);
+  const nextNavRef = useRef<HTMLButtonElement>(null);
   const photoRef = useRef<HTMLDivElement>(null);
   const filmstripRef = useRef<HTMLDivElement>(null);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const touchStartRef = useRef<{ id: number | undefined; x: number; y: number } | null>(null);
   const inspectPath = attachment ? normalizeArchiveAttachmentPath(attachment.relPath) : null;
   const gallery = attachments && attachments.length > 0 ? attachments : attachment ? [attachment] : [];
   const currentIndex = attachment
@@ -210,15 +212,17 @@ export function MediaLightbox({
 
   const isImage = attachment?.kind === 'image';
   // Native listener: React's own wheel listener is passive and cannot stop the
-  // browser from zooming the whole page on Ctrl+wheel.
+  // browser from zooming the whole page on Ctrl+wheel. Attach to the picture
+  // viewport and the overlapping side nav zones so wheel zoom works across the
+  // full photo width, while the EXIF overlay sibling stays naturally isolated.
   useEffect(() => {
-    const frame = frameRef.current;
-    if (!frame || !isImage) return undefined;
+    if (!isImage) return undefined;
+    const targets = [pictureAreaRef.current, prevNavRef.current, nextNavRef.current].filter(
+      (node): node is HTMLDivElement | HTMLButtonElement => node !== null,
+    );
+    if (targets.length === 0) return undefined;
     let travelled = 0;
     const handleWheel = (event: WheelEvent) => {
-      if (event.target instanceof Element && event.target.closest('[data-testid="media-exif-panel"]')) {
-        return;
-      }
       event.preventDefault();
       travelled += event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? event.deltaY : event.deltaY * WHEEL_STEP_PX;
       if (Math.abs(travelled) < WHEEL_STEP_PX) return;
@@ -226,26 +230,44 @@ export function MediaLightbox({
       travelled = 0;
       changeZoom((zoom) => zoom + step);
     };
-    frame.addEventListener('wheel', handleWheel, { passive: false });
-    return () => frame.removeEventListener('wheel', handleWheel);
-  }, [changeZoom, isImage]);
+    for (const target of targets) {
+      target.addEventListener('wheel', handleWheel, { passive: false });
+    }
+    return () => {
+      for (const target of targets) {
+        target.removeEventListener('wheel', handleWheel);
+      }
+    };
+  }, [canNavigate, changeZoom, isImage]);
 
   const isOpen = Boolean(attachment);
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
+  const pendingBackRef = useRef<number | null>(null);
   // A history step of its own, so Back closes the photo and not the page under it.
+  // Giving the step back waits one task: StrictMode replays this effect at once, and a
+  // back() already on its way would close the photo that had just opened.
   useEffect(() => {
     if (!isOpen) return undefined;
-    window.history.pushState({ ...window.history.state, photoOpen: true }, '');
+    const pendingBack = pendingBackRef.current;
+    pendingBackRef.current = null;
+    if (pendingBack !== null) window.clearTimeout(pendingBack);
+    // A cancelled return leaves our step in place, unless Back has already taken it.
+    if (pendingBack === null || !window.history.state?.photoOpen) {
+      window.history.pushState({ ...window.history.state, photoOpen: true }, '');
+    }
     const handleBack = () => {
       if (!window.history.state?.photoOpen) onCloseRef.current();
     };
     window.addEventListener('popstate', handleBack);
     return () => {
       window.removeEventListener('popstate', handleBack);
-      if (window.history.state?.photoOpen) window.history.back();
+      pendingBackRef.current = window.setTimeout(() => {
+        pendingBackRef.current = null;
+        if (window.history.state?.photoOpen) window.history.back();
+      }, 0);
     };
   }, [isOpen]);
 
@@ -392,28 +414,23 @@ export function MediaLightbox({
         onClick={(event) => event.stopPropagation()}
       >
         <div
-          ref={frameRef}
           className="media-viewer-stage relative min-h-0 w-full flex-1"
           data-testid="host-agent-media-lightbox-frame"
           onTouchStart={(event) => {
-            // Once zoomed in, inside the EXIF overlay, or when a second finger joins, never treat the gesture as a swipe.
-            if (
-              !canNavigate
-              || isZoomed
-              || event.touches.length !== 1
-              || (event.target instanceof Element && event.target.closest('[data-testid="media-exif-panel"]'))
-            ) {
+            // Once zoomed in, or when a second finger joins, never treat the gesture as a swipe.
+            if (!canNavigate || isZoomed || event.touches.length !== 1) {
               touchStartRef.current = null;
               return;
             }
             const touch = event.touches[0];
-            touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+            touchStartRef.current = { id: touch.identifier, x: touch.clientX, y: touch.clientY };
           }}
           onTouchEnd={(event) => {
             const start = touchStartRef.current;
             touchStartRef.current = null;
             if (!start || !canNavigate || isZoomed || event.changedTouches.length === 0) return;
-            const touch = event.changedTouches[0];
+            const touch = Array.from(event.changedTouches).find((item) => item.identifier === start.id);
+            if (!touch) return;
             const dx = touch.clientX - start.x;
             const dy = touch.clientY - start.y;
             if (Math.abs(dx) < 48 || Math.abs(dx) <= Math.abs(dy)) return;
@@ -423,11 +440,14 @@ export function MediaLightbox({
               onSelect?.(nextAttachment);
             }
           }}
+          onTouchCancel={() => {
+            touchStartRef.current = null;
+          }}
         >
-          {/* Only the picture area clips (placeholder, zoomed photo). The arrow zones
-              are the stage's own children so they can hang past its edge; the stage
-              itself must not clip them. */}
+          {/* Only the picture area clips (placeholder, zoomed photo) and owns wheel zoom.
+              The arrow zones are direct siblings on the unclipped stage so they can hang past its edge. */}
           <div
+            ref={pictureAreaRef}
             className="absolute inset-0 flex items-center justify-center overflow-hidden sm:grid sm:grid-cols-[minmax(3.5rem,1fr)_minmax(0,auto)_minmax(3.5rem,1fr)]"
             data-testid="media-lightbox-picture-area"
           >
@@ -453,18 +473,16 @@ export function MediaLightbox({
             >
               {!loaded && !error && (
                 <div
-                  className={`pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl text-xs text-[var(--color-primary)] ${isImage ? '' : 'bg-black/45'}`}
+                  className={`pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl text-xs text-[var(--color-primary)] ${isImage ? '' : 'bg-black/45'} font-order`}
                   data-testid="host-agent-media-loading"
-                  style={{ fontFamily: 'var(--font-order)' }}
                 >
                   <span className="rounded-full bg-black/55 px-3 py-1">{t('hostAgentMediaLoading')}</span>
                 </div>
               )}
               {error && (
                 <div
-                  className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-xl bg-black/60 px-5 text-center text-xs text-[var(--color-primary)]"
+                  className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-xl bg-black/60 px-5 text-center text-xs text-[var(--color-primary)] font-order"
                   data-testid="host-agent-media-error"
-                  style={{ fontFamily: 'var(--font-order)' }}
                 >
                   <span className="text-[0.84rem] text-[var(--color-primary)]">{errorTitle}</span>
                   {diagnostic && (
@@ -561,6 +579,7 @@ export function MediaLightbox({
           {canNavigate && (
             <>
               <button
+                ref={prevNavRef}
                 type="button"
                 data-testid="media-lightbox-prev"
                 aria-label={t('mediaPrev')}
@@ -575,6 +594,7 @@ export function MediaLightbox({
                 <span className="material-symbols-outlined">chevron_left</span>
               </button>
               <button
+                ref={nextNavRef}
                 type="button"
                 data-testid="media-lightbox-next"
                 aria-label={t('mediaNext')}
@@ -591,14 +611,16 @@ export function MediaLightbox({
           )}
           {/* Photo info lies over the bottom of the stage on a dark gradient. It is
               absolutely positioned, so it takes no height of its own and the photo
-              never moves when it opens or closes; it stops its own clicks so
-              reading it never closes the photo. */}
+              never moves when it opens or closes; it stops its own clicks and touch
+              gestures so reading or scrolling it never closes or swipes the photo. */}
           <AnimatePresence>
             {isImage && showExif && (
               <motion.div
                 data-testid="media-exif-panel"
                 className="absolute inset-x-0 bottom-0 z-30 max-h-[30dvh] overflow-y-auto bg-gradient-to-t from-black/86 via-black/62 via-68% to-transparent px-4 pt-8 pb-3 text-[length:var(--text-caption)] leading-relaxed text-[var(--color-muted)]"
                 onClick={(event) => event.stopPropagation()}
+                onTouchStart={(event) => event.stopPropagation()}
+                onTouchEnd={(event) => event.stopPropagation()}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
@@ -642,8 +664,7 @@ export function MediaLightbox({
           <div className="mt-2 flex w-full shrink-0 items-baseline justify-between gap-4 text-[length:var(--text-caption)] text-[var(--color-muted)]">
             <span
               data-testid="media-lightbox-variant-badge"
-              className={useOriginal ? 'text-[var(--color-gold)]' : undefined}
-              style={{ fontFamily: 'var(--font-order)' }}
+              className={useOriginal ? 'text-[var(--color-gold)] font-order' : 'font-order'}
             >
               {useOriginal ? t('lightboxOriginalBadge') : t('lightboxPreviewBadge')}
               {naturalSize ? ` · ${naturalSize.width} × ${naturalSize.height}` : ''}

@@ -11,6 +11,7 @@ The single source of truth for:
 - :mod:`backend.core.errors` — CLI v2.0.0 error-code → HTTP mapping
   (``zero_commit`` / ``retryable`` semantics);
 - :mod:`backend.core.handshake` — reader-first CLI compatibility handshake;
+- :mod:`backend.core.host_paths` — the single host-path grammar and redaction;
 - :mod:`backend.core.security` — channel-isolated security guards;
 - :mod:`backend.core.tunnel_launcher` — allowlisted remote-channel helpers.
 
@@ -87,16 +88,20 @@ from backend.core.presentation import (
     canonical_archive_key,
     is_host_absolute_path,
     normalize_journal_rel_path,
+    redact_entry_payload,
     scrub_host_paths,
 )
 from backend.core.security import (
+    RoutePosture,
+    apply_router_posture,
     contains_local_host_path,
-    is_ai_route_path,
-    is_local_only_control_path,
+    get_route_posture,
     is_loopback_host,
     is_loopback_origin,
     is_remote_ai_disabled,
     is_remote_listener_mode,
+    resolve_route_posture,
+    route_posture,
 )
 from backend.core.tunnel_launcher import (
     detect_tailscale_serve_https_url,
@@ -140,6 +145,7 @@ __all__ = [
     "canonical_archive_key",
     "is_host_absolute_path",
     "normalize_journal_rel_path",
+    "redact_entry_payload",
     "scrub_host_paths",
     # command builders
     "version_args",
@@ -171,12 +177,15 @@ __all__ = [
     "brief_args",
     "aggregate_daily_counts_args",
     # security guards
+    "RoutePosture",
+    "route_posture",
+    "apply_router_posture",
+    "get_route_posture",
+    "resolve_route_posture",
     "is_remote_listener_mode",
     "is_remote_ai_disabled",
     "is_loopback_host",
     "is_loopback_origin",
-    "is_local_only_control_path",
-    "is_ai_route_path",
     "contains_local_host_path",
     # remote-channel helpers
     "detect_tailscale_serve_https_url",

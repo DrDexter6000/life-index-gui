@@ -1,0 +1,320 @@
+/* ==========
+   Editor — the write surface.
+   Textarea, bottle input, action tray, write frame/footer, zen mode and
+   ether dissolve.
+   ========== */
+
+/* ========== Editor Textarea Scrollbar ========== */
+.editor-textarea::-webkit-scrollbar {
+  width: 3px;
+  height: 3px;
+}
+.editor-textarea::-webkit-scrollbar-track {
+  background: transparent;
+}
+.editor-textarea::-webkit-scrollbar-thumb {
+  background: var(--color-gold-40);
+  border-radius: 3px;
+}
+.editor-textarea::-webkit-scrollbar-thumb:hover {
+  background: var(--color-gold-60);
+}
+.editor-textarea {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-gold-40) transparent;
+  transition-property: min-height;
+  transition-duration: var(--duration-ether-dissolve);
+  transition-timing-function: var(--ease-ether-dissolve);
+}
+
+/* ========== Bottle Input Area (prototype match) ========== */
+@layer utilities {
+  .bottle-input-area {
+    position: relative;
+    overflow: hidden;
+    border-radius: 24px;
+    background: var(--color-ether-surface);
+    transition: background-color 0.4s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .bottle-input-area::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 24px;
+    padding: 1px;
+    background: linear-gradient(180deg,
+      rgba(255,255,255,0.18) 0%,
+      rgba(255,255,255,0.05) 25%,
+      transparent 40%,
+      transparent 60%,
+      rgba(255,255,255,0.05) 75%,
+      rgba(255,255,255,0.18) 100%
+    );
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .bottle-input-area:hover::before {
+    background: linear-gradient(180deg,
+      rgba(255,231,146,0.22) 0%,
+      rgba(255,231,146,0.08) 25%,
+      transparent 40%,
+      transparent 60%,
+      rgba(255,231,146,0.08) 75%,
+      rgba(255,231,146,0.22) 100%
+    );
+  }
+}
+
+.home-editor-stage {
+  transform: translateY(0);
+}
+
+.home-editor-stage--zen {
+  transform: translateY(0);
+}
+
+.ether-editor-card {
+  scroll-margin-top: 3.25rem;
+  transition-property: background, border-color, box-shadow, opacity;
+  transition-duration: var(--duration-ether-dissolve);
+  transition-timing-function: var(--ease-ether-dissolve);
+}
+
+/* Docked bottom action tray inside GlassCard — transparent, flush with card content
+   edges, slides up/down via GPU compositor on DESIGN.md's unhurried dissolve cadence
+   without ever changing the editor card's height or silhouette. */
+.ether-action-tray {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  overflow: hidden;
+  z-index: 20;
+  pointer-events: none;
+}
+
+.zen-wake-zone {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: var(--zen-footer-band);
+  cursor: default;
+  pointer-events: auto;
+  z-index: 15;
+}
+
+.ether-action-bar {
+  position: relative;
+  z-index: 21;
+  padding-top: 0.75rem;
+  background: transparent;
+  transform: translate3d(0, 0, 0);
+  will-change: transform, opacity;
+  pointer-events: auto;
+  transition-property: transform, opacity;
+  transition-duration: 1100ms, 1100ms;
+  transition-timing-function: var(--ease-glide), var(--ease-glide);
+}
+
+.ether-action-bar--collapsed {
+  transform: translate3d(0, 100%, 0);
+  pointer-events: none;
+}
+
+.ether-action-bar--open {
+  transform: translate3d(0, 0, 0);
+}
+
+/* Fixed-height frame shared by the text and the tray band. Only the split inside it
+   moves, in step with the action bar, so the card silhouette cannot change. */
+.write-editor-frame {
+  display: flex;
+  flex-direction: column;
+  height: calc(var(--write-editor-min-height) + var(--ether-action-collapse-height));
+}
+
+.write-editor-frame > .editor-textarea {
+  flex: 1 1 0;
+}
+
+.write-editor-footer {
+  flex: 0 0 var(--ether-action-collapse-height);
+  padding-top: 0.25rem;
+  line-height: 1rem;
+  transition: flex-basis 1100ms var(--ease-glide), opacity var(--duration-ether-dissolve) var(--ease-ether-dissolve);
+}
+
+.write-editor-frame--zen > .write-editor-footer {
+  flex-basis: var(--zen-footer-band);
+}
+
+/* Touch devices raise the soft keyboard at the same moment: take one layout step instead
+   of animating against it, and hand the space over only once the buttons have cleared. */
+@media (pointer: coarse) {
+  .write-editor-footer {
+    transition: opacity var(--duration-ether-dissolve) var(--ease-ether-dissolve);
+  }
+
+  .write-editor-frame--zen > .write-editor-footer {
+    transition: flex-basis 0ms 460ms, opacity var(--duration-ether-dissolve) var(--ease-ether-dissolve);
+  }
+}
+
+/* Focus-mode exit hint: second line under the word count. The slot is always reserved. */
+.zen-exit-hint {
+  margin: 0.5rem 0 0;
+  opacity: 0;
+  transition: opacity 320ms var(--ease-symmetric);
+}
+
+.write-editor-frame--zen .zen-exit-hint {
+  transition-duration: 1100ms;
+}
+
+.zen-exit-hint--visible {
+  opacity: 1;
+}
+
+@media (max-width: 900px) {
+  .home-editor-stage--zen {
+    transform: translateY(0);
+  }
+}
+
+/* One voice for every small label on the editor card: both header corners, word count, exit hint. */
+.editor-card-label {
+  font-family: var(--font-control);
+  color: var(--color-muted);
+  text-transform: uppercase;
+  font-size: clamp(0.5625rem, 2.3vw, 0.6875rem);
+  letter-spacing: clamp(0.06em, 0.35vw, 0.18em);
+  white-space: nowrap;
+}
+
+/* ========== Ether Dissolve Styles ========== */
+/* Zen mode container - subtle static edge; luminous breathing range lives on .zen-glow-layer */
+.ether-dissolve-bottle {
+  border-color: var(--color-gold-40) !important;
+  box-shadow: 0 0 18px rgba(255, 231, 146, 0.16);
+}
+
+/* Let the pre-painted halo escape the glass card clipping if ever nested */
+.glass-card.ether-dissolve-bottle {
+  overflow: visible;
+}
+
+/* Zen glow halo layer — tucked 1px inside GlassCard (inset: 1px) with ZERO scale()
+   so the inner shadow cutoff stays completely behind GlassCard's rounded border
+   (eliminating even 1-2px corner-edge expansion illusions). Two pre-painted
+   pseudo-layers breathe via pure opacity on a serene 7s cadence at 0 Paint/s. */
+.zen-glow-layer {
+  position: absolute;
+  inset: 1px;
+  border-radius: calc(var(--radius-card) - 1px);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity var(--duration-ether-dissolve) var(--ease-ether-dissolve);
+}
+
+.zen-glow-layer::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  will-change: opacity;
+  box-shadow:
+    0 0 28px -2px rgba(255, 231, 146, 0.38),
+    0 0 58px -2px rgba(255, 231, 146, 0.20);
+  opacity: 0.72;
+}
+
+.zen-glow-layer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  will-change: opacity;
+  box-shadow:
+    0 0 64px -2px rgba(255, 231, 146, 0.40),
+    0 0 124px -2px rgba(255, 231, 146, 0.22);
+  opacity: 0.58;
+}
+
+.zen-glow-layer--active,
+.ether-dissolve-bottle .zen-glow-layer {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .zen-glow-layer--active::before,
+  .ether-dissolve-bottle .zen-glow-layer::before {
+    animation: zen-glow-inner-breathe 7s ease-in-out infinite;
+  }
+
+  .zen-glow-layer--active::after,
+  .ether-dissolve-bottle .zen-glow-layer::after {
+    animation: zen-glow-outer-breathe 7s ease-in-out infinite;
+  }
+}
+
+/* Zen halo breathing — calm, meditative 7s cadence with luminous +35% radiance,
+   flush border, 100% compositor-safe (opacity only) */
+@keyframes zen-glow-inner-breathe {
+  0%, 100% {
+    opacity: 0.54;
+  }
+  50% {
+    opacity: 0.96;
+  }
+}
+
+@keyframes zen-glow-outer-breathe {
+  0%, 100% {
+    opacity: 0.32;
+  }
+  50% {
+    opacity: 0.92;
+  }
+}
+
+/* Zen fade — independent of .ether-dissolve-bottle (textarea keeps constant size across focus) */
+.ether-dissolve-fade {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1.2s cubic-bezier(0.23, 1, 0.32, 1);}
+
+/* Desktop: fade out but keep layout space */
+@media (min-width: 901px) {
+  .ether-dissolve-bottle .ether-dissolve-fade {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 1.2s cubic-bezier(0.23, 1, 0.32, 1);  }
+}
+
+/* Mobile: collapse faded elements */
+@media (max-width: 900px) {
+  .ether-dissolve-bottle .ether-dissolve-fade {
+    max-height: 0;
+    margin-top: 0;
+    opacity: 0;
+    overflow: hidden;
+    transition:
+      max-height 1.2s cubic-bezier(0.23, 1, 0.32, 1),
+      margin-top 1.2s cubic-bezier(0.23, 1, 0.32, 1),
+      opacity 1.2s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+}
+
+/* Smooth transitions for zen mode */
+.zen-transition {
+  transition:
+    opacity 1.2s cubic-bezier(0.23, 1, 0.32, 1),
+    transform 1.2s cubic-bezier(0.23, 1, 0.32, 1);
+}

@@ -74,8 +74,7 @@ export function CelestialLoader({ size = 'md', text, tieredText = false }: Celes
 
       {displayText && (
         <p
-          className="text-xs tracking-[0.08em] text-[var(--color-secondary)]"
-          style={{ fontFamily: 'var(--font-order)' }}
+          className="text-xs tracking-[0.08em] text-[var(--color-secondary)] font-order"
           role="status"
         >
           {displayText}

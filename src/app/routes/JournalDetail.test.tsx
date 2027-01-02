@@ -11,8 +11,10 @@ import { type UseQueryResult } from '@tanstack/react-query';
 import JournalDetail from './JournalDetail';
 import {
   useCanDeleteJournal,
+  useConfirmJournal,
   useDeleteJournal,
   useJournal,
+  useLinkDigest,
   usePreviewDeleteJournal,
   useRecentJournals,
   useRestoreJournal,
@@ -1614,5 +1616,185 @@ describe('JournalDetail reading page', () => {
     fireEvent.click(save());
     expect(save()).toHaveAttribute('data-action-state', 'pending');
     unmount();
+  });
+});
+
+describe('JournalDetail keyed by entry', () => {
+  const SECOND_ID = '2026/04/life-index_2026-04-19-002';
+  const idle = (mutateAsync: ReturnType<typeof vi.fn> = vi.fn()) =>
+    ({ mutateAsync, isPending: false }) as never;
+  const never = () => vi.fn(() => new Promise(() => {}));
+
+  /** Each address gets its own entry, and a refetch that reads that entry back. */
+  function serveEntries(entries: Record<string, JournalDetailType>) {
+    const refetches = new Map(Object.entries(entries).map(
+      ([id, data]) => [id, vi.fn().mockResolvedValue({ data, error: null })],
+    ));
+    vi.mocked(useJournal).mockImplementation((id) => ({
+      isLoading: false,
+      error: null,
+      refetch: refetches.get(id),
+      data: entries[id],
+    } as unknown as UseQueryResult<JournalDetailType, Error>));
+  }
+
+  const serveTwoJournals = () => serveEntries({
+    [EDIT_ID]: makeEditableJournal(),
+    [SECOND_ID]: makeEditableJournal({ id: SECOND_ID, title: 'Second journal' }),
+  });
+
+  const go = (router: ReturnType<typeof renderDetail>['router'], to: string, state?: unknown) =>
+    act(async () => {
+      await router.navigate(to, { state });
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(useCanDeleteJournal).mockReturnValue(false);
+    vi.mocked(useUpdateJournal).mockReturnValue(idle());
+    vi.mocked(useConfirmJournal).mockReturnValue(idle());
+    vi.mocked(useLinkDigest).mockReturnValue(idle());
+    vi.mocked(useRestoreJournal).mockReturnValue(idle());
+    vi.mocked(usePreviewDeleteJournal).mockReturnValue(idle(never()));
+    vi.mocked(useDeleteJournal).mockReturnValue(idle());
+    vi.mocked(useRecentJournals).mockReturnValue({ data: undefined } as never);
+    serveTwoJournals();
+  });
+
+  it('carries no open photo or delete dialog over to another entry', async () => {
+    vi.mocked(useCanDeleteJournal).mockReturnValue(true);
+    const { router } = renderDetail();
+    fireEvent.click(screen.getByRole('button', { name: 'Image attachment preview: photo.jpg' }));
+    fireEvent.click(screen.getByTestId('journal-delete-button'));
+    expect(screen.getByRole('dialog', { name: 'photo.jpg' })).toBeInTheDocument();
+    expect(screen.getByTestId('delete-entry-dialog')).toBeInTheDocument();
+
+    await go(router, `/journal/${SECOND_ID}`);
+
+    expect(screen.getByRole('heading', { name: 'Second journal' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'photo.jpg' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('delete-entry-dialog')).not.toBeInTheDocument();
+  });
+
+  it('carries no review error or picks over, and finds the picks again on return', async () => {
+    const candidate = { rel_path: 'Journals/2026/04/life-index_2026-04-02_001.md', title: 'Lake walk' };
+    const state = { saveFirst: { relatedCandidates: [candidate] } };
+    vi.mocked(useConfirmJournal).mockReturnValue(idle(vi.fn().mockRejectedValue(new Error('no'))));
+    const { router } = renderDetail({ pathname: `/journal/${EDIT_ID}`, search: '?review=1', state } as never);
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByTestId('review-confirm-button'));
+    expect(await screen.findAllByRole('alert')).not.toHaveLength(0);
+
+    await go(router, `/journal/${SECOND_ID}?review=1`, state);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+
+    await go(router, `/journal/${EDIT_ID}?review=1`, state);
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('carries no saved copy or saved notice over to another entry', async () => {
+    vi.mocked(useUpdateJournal).mockReturnValue(idle(vi.fn().mockResolvedValue({})));
+    const { router } = renderDetail(`/journal/${EDIT_ID}?mode=edit`);
+    fireEvent.change(screen.getByLabelText('Edit location'), { target: { value: 'Kyoto' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('journalSaved')).toBeInTheDocument();
+
+    await go(router, `/journal/${SECOND_ID}`);
+
+    expect(screen.getByRole('heading', { name: 'Second journal' })).toBeInTheDocument();
+    expect(screen.queryByText('journalSaved')).not.toBeInTheDocument();
+  });
+
+  it('treats a digest as its date: one page however it is addressed, a clean one for another', async () => {
+    const digest = (date: string) => makeEditableJournal({
+      id: `digest/${date}`,
+      entryKind: 'digest',
+      date,
+      relatedEntries: ['Journals/2026/04/life-index_2026-04-02_001.md'],
+    });
+    serveEntries({
+      'digest/2026-04-19': digest('2026-04-19'),
+      'digest/2026-04-20': digest('2026-04-20'),
+    });
+    vi.mocked(useLinkDigest).mockReturnValue(idle(vi.fn().mockRejectedValue(new Error('no'))));
+    const { router } = renderDetail('/journal/digest/2026-04-19');
+    fireEvent.click(screen.getByRole('button', { name: 'digestRelatedRemove' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+
+    await go(router, '/journal/digest/2026-04-19?kind=digest&date=2026-04-19');
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+
+    await go(router, '/journal/digest/2026-04-20?kind=digest&date=2026-04-20');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps the same page when only ?mode=edit changes', async () => {
+    const { router } = renderDetail();
+    const back = screen.getByRole('button', { name: 'Back' });
+    fireEvent.click(screen.getByRole('button', { name: 'Image attachment preview: photo.jpg' }));
+
+    await go(router, `/journal/${EDIT_ID}?mode=edit`);
+    expect(screen.getByTestId('journal-detail-edit')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'photo.jpg' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back' })).toBe(back);
+
+    await go(router, `/journal/${EDIT_ID}`);
+    expect(screen.queryByTestId('journal-detail-edit')).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'photo.jpg' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back' })).toBe(back);
+  });
+
+  it('keeps the draft and the save in flight when the query of this entry changes', async () => {
+    vi.mocked(useUpdateJournal).mockReturnValue(idle(never()));
+    const { router } = renderDetail(`/journal/${EDIT_ID}?mode=edit`);
+    fireEvent.change(screen.getByLabelText('Edit title'), { target: { value: 'Draft title' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await go(router, `/journal/${EDIT_ID}?mode=edit&from=share`);
+
+    expect(router.state.location.search).toBe('?mode=edit&from=share');
+    expect(screen.getByLabelText('Edit title')).toHaveValue('Draft title');
+    expect(screen.getByRole('button', { name: 'Save changes' })).toHaveAttribute('data-action-state', 'pending');
+  });
+
+  it('does not pull the reader back when a save finishes after they moved on', async () => {
+    let finishSave: (value: unknown) => void = () => undefined;
+    vi.mocked(useUpdateJournal).mockReturnValue(idle(
+      vi.fn(() => new Promise((resolve) => { finishSave = resolve; })),
+    ));
+    const { router } = renderDetail(`/journal/${EDIT_ID}?mode=edit`);
+    fireEvent.change(screen.getByLabelText('Edit title'), { target: { value: 'Draft title' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await go(router, `/journal/${SECOND_ID}`);
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+
+    await act(async () => finishSave({}));
+
+    expect(router.state.location.pathname).toBe(`/journal/${SECOND_ID}`);
+    expect(screen.getByRole('heading', { name: 'Second journal' })).toBeInTheDocument();
+    expect(screen.queryByText('journalSaved')).not.toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('does not pull the reader back when a review finishes after they moved on', async () => {
+    let finishConfirm: (value: unknown) => void = () => undefined;
+    vi.mocked(useConfirmJournal).mockReturnValue(idle(
+      vi.fn(() => new Promise((resolve) => { finishConfirm = resolve; })),
+    ));
+    sessionStorage.setItem(`li-review-selection:${EDIT_ID}`, '["Journals/2026/04/a.md"]');
+    const { router } = renderDetail(`/journal/${EDIT_ID}?review=1`);
+    fireEvent.click(screen.getByTestId('review-confirm-button'));
+    await go(router, `/journal/${SECOND_ID}`);
+
+    await act(async () => finishConfirm({}));
+
+    expect(router.state.location.pathname).toBe(`/journal/${SECOND_ID}`);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    // The links were applied, so the picks are spent all the same.
+    expect(sessionStorage.length).toBe(0);
   });
 });

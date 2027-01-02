@@ -15,12 +15,7 @@ function mockFetchResponse(data: unknown, status = 200) {
       ? { code: 'TEST_ERROR', message: 'test error' }
       : null,
   };
-  return {
-    ok: envelope.ok,
-    status,
-    statusText: 'OK',
-    json: () => Promise.resolve(envelope),
-  } as Response;
+  return new Response(JSON.stringify(envelope), { status, statusText: 'OK' });
 }
 
 const discoverEnvelope = {
@@ -138,7 +133,7 @@ describe('indexTreeAPI canonical methods', () => {
     vi.restoreAllMocks();
   });
 
-  it('discover calls GET /api/index-tree/discover with scoped facets and dates', async () => {
+  it('discover calls GET /api/v1/search/index-tree/discover with date_from / date_to', async () => {
     let capturedUrl = '';
     let capturedMethod = '';
 
@@ -154,7 +149,9 @@ describe('indexTreeAPI canonical methods', () => {
       dateTo: '2026-04',
     });
 
-    expect(capturedUrl).toBe('/api/index-tree/discover?from=2026-03&to=2026-04&facet=topic&facet=project');
+    expect(capturedUrl).toBe(
+      '/api/v1/search/index-tree/discover?date_from=2026-03&date_to=2026-04&facet=topic&facet=project',
+    );
     expect(capturedMethod).toBe('GET');
     expect(result.command).toBe('index-tree.discover');
   });
@@ -184,12 +181,44 @@ describe('indexTreeAPI canonical methods', () => {
     });
 
     const result = await indexTreeAPI.navigate({
+      dateFrom: '2026-03',
+      dateTo: '2026-04',
       filters: [{ facet: 'topic', values: ['work'] }],
     });
 
-    expect(capturedUrl).toBe('/api/index-tree/navigate');
-    expect(JSON.parse(capturedBody)).toEqual({ filters: [{ facet: 'topic', values: ['work'] }] });
+    expect(capturedUrl).toBe('/api/v1/search/index-tree/navigate');
+    expect(JSON.parse(capturedBody)).toStrictEqual({
+      date_from: '2026-03',
+      date_to: '2026-04',
+      filters: [{ facet: 'topic', values: ['work'] }],
+    });
     expect(result.command).toBe('index-tree.navigate');
+  });
+
+  it('leaves unset and empty date bounds out, since v1 rejects empty strings', async () => {
+    const requests: Array<{ url: string; body: unknown }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts) => {
+      requests.push({ url: url as string, body: opts?.body });
+      const command = (url as string).includes('discover') ? 'index-tree.discover' : 'index-tree.navigate';
+      return mockFetchResponse({
+        ...discoverEnvelope,
+        command,
+        data: {
+          ...discoverEnvelope.data,
+          entry_pointers: [],
+          entries: [],
+        },
+      }) as Response;
+    });
+
+    await indexTreeAPI.discover({ dateFrom: '', dateTo: '' });
+    await indexTreeAPI.navigate({ dateFrom: '', filters: [{ facet: 'topic', values: ['work'] }] });
+
+    expect(requests[0].url).toBe('/api/v1/search/index-tree/discover');
+    expect(requests[1].url).toBe('/api/v1/search/index-tree/navigate');
+    expect(JSON.parse(requests[1].body as string)).toStrictEqual({
+      filters: [{ facet: 'topic', values: ['work'] }],
+    });
   });
 
   it('ensure calls GET /api/index-tree/ensure for stale fallback state', async () => {

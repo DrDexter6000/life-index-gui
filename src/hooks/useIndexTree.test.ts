@@ -27,12 +27,7 @@ function createWrapper() {
 }
 
 function mockFetchSuccess(data: unknown) {
-  return {
-    ok: true,
-    status: 200,
-    statusText: 'OK',
-    json: () => Promise.resolve({ ok: true, data, error: null }),
-  } as Response;
+  return new Response(JSON.stringify({ ok: true, data, error: null }), { status: 200 });
 }
 
 describe('indexTreeKeys stability', () => {
@@ -76,12 +71,15 @@ describe('useIndexTreeDiscover', () => {
       }) as Response;
     });
 
-    const { result } = renderHook(() => useIndexTreeDiscover({ facets: ['topic'] }), {
-      wrapper: createWrapper(),
-    });
+    const { result } = renderHook(
+      () => useIndexTreeDiscover({ facets: ['topic'], dateFrom: '2026-03', dateTo: '2026-04' }),
+      { wrapper: createWrapper() },
+    );
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(capturedUrl).toBe('/api/index-tree/discover?facet=topic');
+    expect(capturedUrl).toBe(
+      '/api/v1/search/index-tree/discover?date_from=2026-03&date_to=2026-04&facet=topic',
+    );
     expect(result.current.data?.data.selection_contract).toBe('host_agent_selects_values; tool_executes_only');
   });
 
@@ -104,8 +102,10 @@ describe('useIndexTreeNavigate', () => {
 
   it('fetches deterministic navigation only after host/user selected values exist', async () => {
     let capturedUrl = '';
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    let capturedBody = '';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
       capturedUrl = url as string;
+      capturedBody = options?.body as string;
       return mockFetchSuccess({
         success: true,
         schema_version: 'm31.index_tree.v1',
@@ -124,16 +124,25 @@ describe('useIndexTreeNavigate', () => {
     });
 
     const { result } = renderHook(
-      () => useIndexTreeNavigate({ filters: [{ facet: 'topic', values: ['work'] }] }),
+      () => useIndexTreeNavigate({
+        dateFrom: '2026-03',
+        dateTo: '2026-04',
+        filters: [{ facet: 'topic', values: ['work'] }],
+      }),
       { wrapper: createWrapper() },
     );
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(capturedUrl).toBe('/api/index-tree/navigate');
+    expect(capturedUrl).toBe('/api/v1/search/index-tree/navigate');
+    expect(JSON.parse(capturedBody)).toStrictEqual({
+      date_from: '2026-03',
+      date_to: '2026-04',
+      filters: [{ facet: 'topic', values: ['work'] }],
+    });
     expect(result.current.data?.data.entry_pointers[0]).toContain('life-index_2026-05-01_001.md');
   });
 
-  it('does not call navigate with no selected filters or entity neighbors', () => {
+  it('does not call navigate with no selected filters', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => (
       mockFetchSuccess({}) as Response
     ));

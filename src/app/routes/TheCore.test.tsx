@@ -2,7 +2,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, useLocation } from 'react-router';
+import { Link, MemoryRouter, useLocation } from 'react-router';
 import TheCore from './TheCore';
 import { forgetMetadataProposal } from '@/components/editor/MetadataSidebar';
 import { useUIStore } from '@/stores/ui';
@@ -2131,6 +2131,56 @@ describe('TheCore', () => {
       expect(screen.getByTestId('current-pathname')).toHaveTextContent('/');
     });
 
+    it('locks the fragment idempotency key when a 200 response body is truncated (MALFORMED_RESPONSE)', async () => {
+      readyJournals(5);
+      useUIStore.getState().setHomeActivated(true);
+      const seenMessageIds: string[] = [];
+      const createFragment = vi
+        .fn()
+        .mockImplementationOnce(async (payload: { sourceMessageId: string }) => {
+          seenMessageIds.push(payload.sourceMessageId);
+          const err = Object.assign(new Error('truncated'), {
+            name: 'ApiClientError',
+            status: 200,
+            code: 'MALFORMED_RESPONSE',
+          });
+          throw err;
+        })
+        .mockImplementationOnce(async (payload: { sourceMessageId: string }) => {
+          seenMessageIds.push(payload.sourceMessageId);
+          return {
+            id: 'frag-ok',
+            rel_path: 'Journals/2026/12/life-index_2026-12-24_001.md',
+            date: '2026-12-24',
+            deduplicated: true,
+            dedupe_check: 'complete',
+            dedupe_unreadable_count: 0,
+            unapplied_attachments_count: 0,
+            unapplied_attachments: [],
+            retained_attachment_count: 0,
+            attachments: [],
+            warnings: [],
+          };
+        });
+      mockUseCreateFragment.mockReturnValue({
+        mutateAsync: createFragment,
+        isPending: false,
+      });
+
+      renderWithProviders(<TheCore />);
+
+      const textarea = screen.getByLabelText('Journal content');
+      fireEvent.change(textarea, { target: { value: '截断 200 重试不能存两条' } });
+      fireEvent.click(screen.getByTestId('write-submit-button'));
+      await waitFor(() => expect(createFragment).toHaveBeenCalledTimes(1));
+
+      fireEvent.click(screen.getByTestId('write-submit-button'));
+      await waitFor(() => expect(createFragment).toHaveBeenCalledTimes(2));
+
+      expect(seenMessageIds).toHaveLength(2);
+      expect(seenMessageIds[1]).toBe(seenMessageIds[0]);
+    });
+
     it('preserves newer draft edits when an in-flight late fragment retry returns deleted=true', async () => {
       readyJournals(5);
       useUIStore.getState().setHomeActivated(true);
@@ -2183,6 +2233,141 @@ describe('TheCore', () => {
         );
       });
       expect(screen.getByLabelText('Journal content')).toHaveValue('刚写的新灵感，不能被清掉');
+    });
+
+    it('does not pull the user back from /recall when a save completes during Layout exit fade (A5)', async () => {
+      readyJournals(5);
+      useUIStore.getState().setHomeActivated(true);
+      let resolveFragment!: (value: unknown) => void;
+      const createFragment = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveFragment = resolve;
+          }),
+      );
+      mockUseCreateFragment.mockReturnValue({
+        mutateAsync: createFragment,
+        isPending: false,
+      });
+
+      // Keeping <TheCore /> mounted while pathname changes to /recall mirrors
+      // Layout.tsx's 620ms exit fade animation window.
+      renderWithProviders(
+        <>
+          <TheCore />
+          <Link to="/recall">Leave to Recall</Link>
+        </>,
+        ['/home'],
+      );
+
+      fireEvent.change(screen.getByLabelText('Journal content'), {
+        target: { value: '离页过渡中完成保存不能把人拉回日记' },
+      });
+      fireEvent.click(screen.getByTestId('write-submit-button'));
+      await waitFor(() => expect(createFragment).toHaveBeenCalledTimes(1));
+
+      fireEvent.click(screen.getByRole('link', { name: 'Leave to Recall' }));
+      expect(screen.getByTestId('current-pathname')).toHaveTextContent('/recall');
+
+      await act(async () => {
+        resolveFragment({
+          id: 'frag-a5',
+          rel_path: 'Journals/2026/12/life-index_2026-12-24_001.md',
+          date: '2026-12-24',
+          deduplicated: false,
+          dedupe_check: 'complete',
+          dedupe_unreadable_count: 0,
+          unapplied_attachments_count: 0,
+          unapplied_attachments: [],
+          retained_attachment_count: 0,
+          attachments: [],
+          warnings: [],
+        });
+        await Promise.resolve();
+      });
+
+      await waitFor(() => {
+        expect(useJournalDraftStore.getState().leftSaveOutcome).toMatchObject({
+          to: '/journal/2026/12/life-index_2026-12-24_001',
+        });
+      });
+      expect(screen.getByTestId('current-pathname')).toHaveTextContent('/recall');
+    });
+
+    it('clears the completed fragment snapshot even when navigating from /home to / during save', async () => {
+      readyJournals(5);
+      useUIStore.getState().setHomeActivated(true);
+      const seenMessageIds: string[] = [];
+      let resolveFirst!: (value: unknown) => void;
+      const createFragment = vi
+        .fn()
+        .mockImplementationOnce(
+          (payload: { sourceMessageId: string }) => new Promise((resolve) => {
+            seenMessageIds.push(payload.sourceMessageId);
+            resolveFirst = resolve;
+          }),
+        )
+        .mockImplementationOnce(async (payload: { sourceMessageId: string }) => {
+          seenMessageIds.push(payload.sourceMessageId);
+          return {
+            id: 'frag-2',
+            rel_path: 'Journals/2026/12/life-index_2026-12-24_002.md',
+            date: '2026-12-24',
+            deduplicated: false,
+            dedupe_check: 'complete',
+            dedupe_unreadable_count: 0,
+            unapplied_attachments_count: 0,
+            unapplied_attachments: [],
+            retained_attachment_count: 0,
+            attachments: [],
+            warnings: [],
+          };
+        });
+      mockUseCreateFragment.mockReturnValue({
+        mutateAsync: createFragment,
+        isPending: false,
+      });
+
+      renderWithProviders(
+        <>
+          <TheCore />
+          <Link to="/">Brand Home</Link>
+        </>,
+        ['/home'],
+      );
+
+      fireEvent.change(screen.getByLabelText('Journal content'), { target: { value: '第一篇碎片' } });
+      fireEvent.click(screen.getByTestId('write-submit-button'));
+      await waitFor(() => expect(createFragment).toHaveBeenCalledTimes(1));
+
+      // Click brand link from /home -> / while first save is in flight (same mounted component).
+      fireEvent.click(screen.getByRole('link', { name: 'Brand Home' }));
+      expect(screen.getByTestId('current-pathname')).toHaveTextContent('/');
+
+      await act(async () => {
+        resolveFirst({
+          id: 'frag-1',
+          rel_path: 'Journals/2026/12/life-index_2026-12-24_001.md',
+          date: '2026-12-24',
+          deduplicated: false,
+          dedupe_check: 'complete',
+          dedupe_unreadable_count: 0,
+          unapplied_attachments_count: 0,
+          unapplied_attachments: [],
+          retained_attachment_count: 0,
+          attachments: [],
+          warnings: [],
+        });
+        await Promise.resolve();
+      });
+
+      // Next draft on `/` must get a brand-new idempotency key, never reusing frag-1's.
+      fireEvent.change(screen.getByLabelText('Journal content'), { target: { value: '第二篇全新碎片' } });
+      fireEvent.click(screen.getByTestId('write-submit-button'));
+      await waitFor(() => expect(createFragment).toHaveBeenCalledTimes(2));
+
+      expect(seenMessageIds).toHaveLength(2);
+      expect(seenMessageIds[1]).not.toBe(seenMessageIds[0]);
     });
   });
 });

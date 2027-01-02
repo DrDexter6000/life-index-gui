@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { globSync, readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
+import { readAppStyles, readStyleDirectory } from './read-app-styles';
 
 /**
  * Compositor-only motion contract (DESIGN.md "The Compositor Motion Rule").
  *
  * Machine-enforced guarantees:
- *   1. Every @keyframes block in src/styles/tailwind.css animates ONLY
+ *   1. Every @keyframes block in src/styles/*.css animates ONLY
  *      compositor-safe properties (transform / opacity / background-position);
  *      box-shadow, border-color and filter are forbidden inside keyframes —
  *      glows must be pre-painted statically and animated via opacity.
@@ -16,7 +17,6 @@ import { relative, resolve } from 'node:path';
  */
 
 const ROOT = resolve(import.meta.dirname, '..', '..');
-const CSS_PATH = resolve(ROOT, 'src', 'styles', 'tailwind.css');
 
 const FORBIDDEN_KEYFRAME_PROPERTY_RE = /box-shadow|border-color|filter\s*:/i;
 const TRANSITION_ALL_RE = /transition:\s*all/i;
@@ -66,10 +66,9 @@ function collectSourceFiles(): string[] {
 
 describe('compositor-only motion contract', () => {
   it('keeps every @keyframes block free of box-shadow, border-color and filter', () => {
-    const css = readFileSync(CSS_PATH, 'utf8');
-    const blocks = extractKeyframesBlocks(css);
+    const blocks = [...readStyleDirectory().values()].flatMap(extractKeyframesBlocks);
 
-    // The stylesheet must actually declare keyframes — an empty parse would
+    // The stylesheets must actually declare keyframes — an empty parse would
     // make this test vacuously pass on a broken/renamed stylesheet.
     expect(blocks.length).toBeGreaterThan(0);
 
@@ -86,17 +85,17 @@ describe('compositor-only motion contract', () => {
   });
 
   it('contains zero "transition: all" — transitions enumerate explicit properties', () => {
-    const css = readFileSync(CSS_PATH, 'utf8');
-    const lines = css.split('\n');
-
-    const violations = lines
-      .map((line, index) => ({ line: index + 1, text: line }))
-      .filter(({ text }) => TRANSITION_ALL_RE.test(text))
-      .map(({ line, text }) => `  line ${line}: ${text.trim()}`);
+    const violations = [...readStyleDirectory()].flatMap(([file, css]) =>
+      css
+        .split('\n')
+        .map((line, index) => ({ line: index + 1, text: line }))
+        .filter(({ text }) => TRANSITION_ALL_RE.test(text))
+        .map(({ line, text }) => `  src/styles/${file}:${line}: ${text.trim()}`),
+    );
 
     expect(
       violations,
-      `transition: all found in src/styles/tailwind.css:\n${violations.join('\n')}\n` +
+      `transition: all found in src/styles/*.css:\n${violations.join('\n')}\n` +
         'Replace with explicit properties (background-color / opacity / transform / ...).',
     ).toEqual([]);
   });
@@ -124,7 +123,7 @@ describe('compositor-only motion contract', () => {
   });
 
   it('locks .starloom-stage to constant 100lvh (never 100dvh) to prevent mobile address-bar scroll jump', () => {
-    const css = readFileSync(CSS_PATH, 'utf8');
+    const { css } = readAppStyles();
     const stageMatch = css.match(/\.starloom-stage\s*\{([\s\S]*?)\}/);
     expect(stageMatch).not.toBeNull();
     const stageBody = stageMatch![1];
@@ -137,7 +136,7 @@ describe('compositor-only motion contract', () => {
   });
 
   it('locks html/body/#root and scrolls inside .li-main-shell so mobile address bars never shift the backdrop', () => {
-    const css = readFileSync(CSS_PATH, 'utf8');
+    const { css } = readAppStyles();
     const mainShellMatch = css.match(/\.li-main-shell\s*\{([\s\S]*?)\}/);
     expect(mainShellMatch).not.toBeNull();
     expect(mainShellMatch![1]).toContain('position: fixed');
@@ -147,7 +146,7 @@ describe('compositor-only motion contract', () => {
   });
 
   it('enforces systematic cross-app motion parity (zero animate-pulse, zero retired glass-lens or planet-spin, unified spotlight & shared CSS primitives)', () => {
-    const css = readFileSync(CSS_PATH, 'utf8');
+    const { css } = readAppStyles();
     for (const primitive of [
       '.star-beam-pill',
       '.li-skeleton-shimmer',
@@ -157,7 +156,7 @@ describe('compositor-only motion contract', () => {
       '.li-loom-loader',
       '.li-planned-film',
     ]) {
-      expect(css, `Missing systematic motion primitive ${primitive} in src/styles/tailwind.css`).toContain(primitive);
+      expect(css, `Missing systematic motion primitive ${primitive} in src/styles/*.css`).toContain(primitive);
     }
 
     const files = collectSourceFiles().filter((file) => !file.endsWith('.test.ts') && !file.endsWith('.test.tsx'));

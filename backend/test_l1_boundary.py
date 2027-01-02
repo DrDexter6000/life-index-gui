@@ -6,6 +6,8 @@ import ast
 import re
 from pathlib import Path
 
+import pytest
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BACKEND_ROOT = PROJECT_ROOT / "backend"
@@ -13,6 +15,13 @@ BACKEND_ROOT = PROJECT_ROOT / "backend"
 ALLOWLISTED_PRODUCTION_FILES = {
     Path("backend/config.py"),
 }
+
+#: The one production module (besides ``ALLOWLISTED_PRODUCTION_FILES``) that may
+#: call a raw ``open``.  It stays subject to every other rule in this gate.
+RAW_OS_OPEN_ALLOWLIST = {"backend/core/temp_io.py"}
+
+#: Modules whose ``open`` sidesteps the builtin ``open`` rule.
+RAW_OPEN_MODULES = {"os", "io", "codecs"}
 
 FORBIDDEN_IMPORTS = {
     "sqlite3": "SQLite/user-data cache access belongs behind the CLI contract.",
@@ -48,18 +57,16 @@ FORBIDDEN_STORAGE_LITERALS = {
 }
 
 SUBPROCESS_ALLOWLIST = {
-    "backend/adapter/cli_adapter.py",
     "backend/core/cli_runner.py",
-    "backend/routers/public_link.py",
+    "backend/features/remote/tunnel.py",
     "backend/core/tunnel_launcher.py",
 }
 
 HTTP_CLIENT_MODULES = {"httpx", "requests", "urllib.request"}
 
 HTTP_CLIENT_ALLOWLIST_FILES = {
-    "backend/routers/host_agent.py",
     # Pure transient geo/weather enrichment (zero L1 archive access, zero LLM calls).
-    "backend/routers/geocode.py",
+    "backend/features/geocode/router.py",
 }
 HTTP_CLIENT_ALLOWLIST_PREFIXES = (
     "backend/features/ask/",
@@ -76,6 +83,89 @@ def _is_forbidden_http_module(module: str | None) -> bool:
     if not module:
         return False
     return module in HTTP_CLIENT_MODULES or module.split(".")[0] in {"httpx", "requests"}
+
+
+def _raw_open_violations(tree: ast.AST, relative_path: str) -> list[str]:
+    """Detect direct/aliased/wildcard/Path file-open bypasses in production code.
+
+    Flags ``os.open``, ``io.open``, ``codecs.open``, ``Path(...).open()``,
+    ``from os|io|codecs import open|*``, and simple assignment rebindings
+    (``m = os; m.open(...)``, ``f = open``). Inside ``RAW_OS_OPEN_ALLOWLIST``
+    (``backend/core/temp_io.py``), ONLY ``os.open`` is permitted; ``io.open``,
+    ``codecs.open``, ``Path.open()``, and wildcard imports remain forbidden.
+    """
+    allow_os_open = relative_path in RAW_OS_OPEN_ALLOWLIST
+
+    module_aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                if root in RAW_OPEN_MODULES and (alias.asname is None or alias.name == root):
+                    module_aliases[alias.asname or root] = root
+
+    # Follow simple assignment rebindings like ``m = os`` (fixed point).
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name):
+                target_mod = module_aliases.get(node.value.id)
+                if target_mod:
+                    for target in node.targets:
+                        if isinstance(target, ast.Name) and target.id not in module_aliases:
+                            module_aliases[target.id] = target_mod
+                            changed = True
+
+    reason = "raw file opens are allowlisted only via os.open in backend/core/temp_io.py."
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module in RAW_OPEN_MODULES:
+            for alias in node.names:
+                if alias.name == "*":
+                    violations.append(
+                        f"{relative_path}:{node.lineno}: from {node.module} import * - {reason}"
+                    )
+                elif alias.name == "open":
+                    if not (allow_os_open and node.module == "os"):
+                        violations.append(
+                            f"{relative_path}:{node.lineno}: from {node.module} import open - {reason}"
+                        )
+        elif (
+            isinstance(node, ast.Attribute)
+            and node.attr == "open"
+            and isinstance(node.value, ast.Name)
+            and node.value.id in module_aliases
+        ):
+            mod = module_aliases[node.value.id]
+            if not (allow_os_open and mod == "os"):
+                violations.append(
+                    f"{relative_path}:{node.lineno}: {mod}.open - {reason}"
+                )
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "open"
+        ):
+            # Catches ``Path(...).open(...)`` and any other ``.open(...)`` call.
+            is_allowed_os_call = (
+                allow_os_open
+                and isinstance(node.func.value, ast.Name)
+                and module_aliases.get(node.func.value.id) == "os"
+            )
+            if not is_allowed_os_call:
+                violations.append(
+                    f"{relative_path}:{node.lineno}: .open(...) - {reason}"
+                )
+        elif (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "open"
+        ):
+            violations.append(
+                f"{relative_path}:{node.lineno}: open alias assignment - {reason}"
+            )
+    return violations
 
 
 def _production_python_files() -> list[Path]:
@@ -98,6 +188,7 @@ def test_backend_production_code_does_not_bypass_l1_contract() -> None:
     for path in _production_python_files():
         relative_path = path.relative_to(PROJECT_ROOT).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        violations.extend(_raw_open_violations(tree, relative_path))
 
         for node in ast.walk(tree):
             line = getattr(node, "lineno", 1)
@@ -151,6 +242,46 @@ def test_backend_production_code_does_not_bypass_l1_contract() -> None:
                         violations.append(f"{relative_path}:{line}: literal {literal!r} - {message}")
 
     assert not violations, "L1 boundary violations found:\n" + "\n".join(violations)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import os\nos.open(p, os.O_RDONLY)",
+        "import os as system\nsystem.open(p, 0)",
+        "import os\nm = os\nm.open(p, 0)",
+        "import os.path\nos.open(p, 0)",
+        "import os\nopener = os.open",
+        "from os import open",
+        "from os import open as raw_open\nraw_open(p, 0)",
+        "from os import *\nopener = open\nopener(p, 0)",
+        "opener = open\nopener(p)",
+        "from pathlib import Path\nPath('x').open('rb')",
+        "import io\nio.open(p)",
+        "from io import open as io_open",
+        "import codecs\ncodecs.open(p)",
+        "from codecs import open",
+        "def late():\n    import os as _os\n    return _os.open(p, 0)",
+    ],
+)
+def test_raw_open_gate_sees_every_form(source: str) -> None:
+    assert _raw_open_violations(ast.parse(source), "backend/features/media/router.py")
+
+
+def test_raw_open_gate_allows_other_os_calls_and_the_single_helper() -> None:
+    benign = "import os\nos.close(fd)\nos.unlink(p)"
+    assert _raw_open_violations(ast.parse(benign), "backend/core/cli_runner.py") == []
+    raw = "import os\nos.open(p, 0)"
+    assert _raw_open_violations(ast.parse(raw), "backend/core/temp_io.py") == []
+    # Even inside temp_io.py, Path.open() and io.open() remain forbidden.
+    assert _raw_open_violations(ast.parse("from pathlib import Path\nPath('x').open()"), "backend/core/temp_io.py")
+    assert _raw_open_violations(ast.parse("import io\nio.open(p)"), "backend/core/temp_io.py")
+
+
+def test_raw_open_allowlist_is_one_helper_still_covered_by_the_other_rules() -> None:
+    assert RAW_OS_OPEN_ALLOWLIST == {"backend/core/temp_io.py"}
+    scanned = {path.relative_to(PROJECT_ROOT).as_posix() for path in _production_python_files()}
+    assert RAW_OS_OPEN_ALLOWLIST <= scanned
 
 
 _CLI_SCHEMA_VERSION_RE = re.compile(r"^(?:m\d+\.[a-z0-9_.-]+\.v\d+|brief\.v\d+)$")

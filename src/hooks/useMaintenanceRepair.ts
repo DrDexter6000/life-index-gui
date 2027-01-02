@@ -63,7 +63,7 @@ export function useMaintenanceDryRun(issueId: string | undefined) {
  * Mutation — must be called with { issueId, confirmed: true, dryRunProof }.
  * The type signature enforces confirmed must be true (not boolean) and that a
  * dry-run proof is always presented; the backend consumes it single-use.
- * A backend/CLI rejection rejects with an APIClientError (code + message).
+ * A backend/CLI rejection rejects with an ApiClientError (code + message).
  *
  * When the apply settles (success OR error) the dry-run entry for that issue
  * is removed from the cache: the proof it carried is spent, so a stale or

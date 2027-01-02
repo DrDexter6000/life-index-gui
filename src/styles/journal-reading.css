@@ -1,0 +1,141 @@
+/* ==========
+   Journal reading — typography, prose, tables, photo showcase and filmstrip.
+   ========== */
+
+/* ========== Journal Reading Experience ========== */
+/* F5: Drop cap is opt-in via .journal-content--editorial so short lines, fragments,
+   lists, and blockquotes never receive an accidental gold drop cap. */
+.journal-content--editorial > p:first-child::first-letter {
+  font-family: var(--font-narrative);
+  font-size: 2.65rem;
+  font-weight: 600;
+  float: left;
+  line-height: 1;
+  padding-right: 0.5rem;
+  padding-top: 0.28rem;
+  color: var(--color-gold);
+}
+
+.journal-content--editorial > p:first-child::after {
+  content: '';
+  display: table;
+  clear: both;
+}
+
+/* F6: Keep list items in the same narrative voice as journal body paragraphs. */
+.journal-content ul,
+.journal-content ol,
+.journal-content li {
+  font-family: var(--font-narrative);
+}
+
+/* F20: Wide Markdown tables scroll cleanly on mobile with a subtle right-edge fade cue. */
+.li-table-scroll {
+  position: relative;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+  margin-block: 1rem;
+}
+
+@media (max-width: 640px) {
+  .li-table-scroll[data-overflow-right='true'] {
+    -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 1.5rem), rgba(0, 0, 0, 0.35) 100%);
+    mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 1.5rem), rgba(0, 0, 0, 0.35) 100%);
+  }
+}
+
+/* F2: Single-photo showcase height cap & horizontal photo filmstrip supporting 2..40+ photos above body. */
+.li-photo-showcase-media {
+  max-height: 65vh;
+}
+
+.li-photo-filmstrip {
+  position: relative;
+}
+
+.li-photo-filmstrip-track {
+  display: flex;
+  gap: 0.75rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  padding-bottom: 0.35rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 231, 146, 0.22) transparent;
+}
+
+.li-photo-filmstrip-fade-l,
+.li-photo-filmstrip-fade-r {
+  position: absolute;
+  top: 0;
+  bottom: 0.35rem;
+  width: 2.75rem;
+  pointer-events: none;
+  z-index: 6;
+  transition: opacity 280ms var(--ease-symmetric);
+}
+
+.li-photo-filmstrip-fade-l {
+  left: 0;
+  background: linear-gradient(90deg, rgba(10, 12, 18, 0.84), transparent);
+}
+
+.li-photo-filmstrip-fade-r {
+  right: 0;
+  background: linear-gradient(270deg, rgba(10, 12, 18, 0.84), transparent);
+}
+
+.li-photo-filmstrip-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-54%);
+  z-index: 8;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(10, 12, 18, 0.76);
+  color: var(--color-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 280ms var(--ease-symmetric), border-color 280ms var(--ease-symmetric), color 280ms var(--ease-symmetric);
+}
+
+@media (hover: hover) {
+  .li-photo-filmstrip-nav:hover {
+    border-color: rgba(255, 231, 146, 0.55);
+    color: var(--color-gold);
+  }
+}
+
+.journal-content h1,
+.journal-content h2,
+.journal-content h3 {
+  letter-spacing: -0.01em;
+}
+
+.journal-content blockquote {
+  border-radius: 0 12px 12px 0;
+  position: relative;
+}
+
+.journal-content blockquote::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  background: linear-gradient(180deg, var(--color-gold-40), var(--color-gold-10));
+  border-radius: 2px;
+}
+
+.journal-content pre {
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--color-glass-bg-start) 0%, var(--color-glass-bg-end) 100%) !important;
+  border: 1px solid var(--color-glass-border);
+  box-shadow: inset 0 1px 0 var(--color-glass-highlight);
+}

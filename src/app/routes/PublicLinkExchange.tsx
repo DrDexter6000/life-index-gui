@@ -51,7 +51,9 @@ export default function PublicLinkExchange() {
               <p className="mb-4 text-sm text-[var(--color-coral)]" role="alert">
                 {failure.code === 'PUBLIC_LINK_CODE_INVALID'
                   ? t('publicLinkExchangeFailed')
-                  : getErrorMessage(failure, lang)}
+                  : failure.code === 'PUBLIC_LINK_AUTH_NOT_CONFIGURED'
+                    ? t('publicLinkExchangeDesktopOnly')
+                    : getErrorMessage(failure.code ? failure : { code: 'NETWORK_ERROR' }, lang)}
               </p>
             )}
             <label htmlFor="public-link-code" className="mb-3 block text-sm leading-relaxed text-[var(--color-secondary)]">
@@ -69,7 +71,7 @@ export default function PublicLinkExchange() {
             <button
               type="submit"
               disabled={!typedCode.trim()}
-              className="mt-4 cursor-pointer px-4 py-2 text-sm text-[var(--color-gold)] disabled:cursor-default disabled:opacity-50"
+              className="li-action-btn mt-4 inline-flex cursor-pointer items-center justify-center rounded-full border border-[var(--color-gold)]/30 bg-[var(--color-gold-10)] px-6 py-2.5 text-xs font-medium tracking-wider text-[var(--color-gold)] hover:border-[var(--color-gold)]/50 hover:text-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-50 font-control"
             >
               {t('publicLinkExchangeSubmit')}
             </button>

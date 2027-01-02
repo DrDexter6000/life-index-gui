@@ -1,0 +1,690 @@
+/* ==========
+   Recall — the search and conversation workbench.
+   Composition, host-agent answer motion, search filters, result rows,
+   search highlight and the conversation turn dock.
+   ========== */
+
+.recall-composition {
+  --turn-dock-height: 2.5rem;
+
+  position: relative;
+  height: calc(100dvh - var(--layout-nav-clearance) - var(--layout-page-bottom-clearance));
+  max-height: calc(100dvh - var(--layout-nav-clearance) - var(--layout-page-bottom-clearance));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.recall-fixed-controls {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  flex: 0 0 auto;
+  padding-bottom: clamp(0.5rem, 1.5dvh, 1rem);
+}
+
+.recall-fixed-controls .li-page-header {
+  margin-bottom: clamp(1rem, 2.25dvh, 1.5rem);
+}
+
+.recall-fixed-controls [data-testid="agent-follow-up-form"] {
+  margin-bottom: 0;
+}
+
+.recall-query-workbench {
+  max-width: var(--spacing-content-max);
+}
+
+.recall-scroll-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  padding-bottom: clamp(1.5rem, 4dvh, 3rem);
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.recall-scroll-pane::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.host-agent-thinking-collapsible {
+  overflow: hidden;
+  animation: host-agent-thinking-fold-in 360ms var(--ease-smooth) both;
+}
+
+.host-agent-thinking-collapsible > summary {
+  list-style: none;
+}
+
+.host-agent-thinking-collapsible > summary::-webkit-details-marker {
+  display: none;
+}
+
+.host-agent-thinking-collapsible[open] {
+  animation: host-agent-thinking-open 300ms var(--ease-smooth) both;
+}
+
+.host-agent-thinking-collapsible[open] pre {
+  animation: host-agent-thinking-body-in 260ms var(--ease-smooth) both;
+}
+
+.host-agent-result-enter {
+  animation: host-agent-result-enter 520ms var(--ease-smooth) both;
+}
+
+.host-agent-answer-panel--animated {
+  scroll-margin-top: clamp(7rem, 20dvh, 11rem);
+  animation: host-agent-answer-card-enter 520ms var(--ease-smooth) both;
+  will-change: opacity, transform;
+}
+
+.host-agent-answer-section {
+  opacity: 0;
+  transform: translateY(10px);
+  animation: host-agent-answer-section-enter 460ms var(--ease-smooth) forwards;
+  animation-delay: calc(var(--host-agent-section-index, 0) * 95ms + 120ms);
+}
+
+@keyframes host-agent-thinking-fold-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes host-agent-thinking-open {
+  from {
+    opacity: 0.85;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes host-agent-thinking-body-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes host-agent-result-enter {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes host-agent-answer-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.99);
+  }
+  45% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes host-agent-answer-section-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.search-input-card.no-hover:hover {
+  background: var(--color-ether-surface-hover);
+}
+
+.search-filter-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.9rem 1.15rem;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--color-ether-control);
+  color: var(--color-muted);
+  font-family: var(--font-control);
+  font-size: var(--text-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transition: background-color var(--duration-normal) var(--ease-smooth), border-color var(--duration-normal) var(--ease-smooth), color var(--duration-normal) var(--ease-smooth);
+}
+
+.search-filter-trigger:hover {
+  background: var(--color-ether-control-hover);
+  border-color: rgba(255, 231, 146, 0.18);
+  color: var(--color-primary);
+}
+
+.search-filter-card {
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--color-ether-panel);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.06);
+}
+
+.search-date-input {
+  width: 100%;
+  color-scheme: dark;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--color-ether-panel);
+  color: var(--color-primary);
+  font-family: var(--font-control);
+  font-size: var(--text-label);
+  letter-spacing: 0.04em;
+  padding: 0.8rem 0.9rem;
+  transition: background-color var(--duration-normal) var(--ease-smooth), border-color var(--duration-normal) var(--ease-smooth);
+}
+
+.search-date-input:hover,
+.search-date-input:focus {
+  background: var(--color-ether-control-hover);
+  border-color: rgba(255, 231, 146, 0.22);
+}
+
+/* L1 Unboxed editorial date field used inside the de-boxed Recall filter band. */
+.li-editorial-date-input {
+  width: 100%;
+  color-scheme: dark;
+  border-radius: 0;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: var(--color-primary);
+  font-family: var(--font-control);
+  font-size: var(--text-label);
+  letter-spacing: 0.04em;
+  padding: 0.55rem 0.25rem;
+  transition: border-color 260ms var(--ease-glide);
+}
+
+.li-editorial-date-input:hover,
+.li-editorial-date-input:focus {
+  border-bottom-color: rgba(255, 231, 146, 0.55);
+  outline: none;
+}
+
+/* Search Result Journal Row — L1 hairline row with symmetric 420ms golden accent line */
+.li-journal-card-line {
+  position: absolute;
+  left: 0;
+  top: 1.25rem;
+  bottom: 1.25rem;
+  width: 2px;
+  border-radius: 9999px;
+  background: var(--color-gold);
+  opacity: 0.25;
+  transition: opacity 420ms var(--ease-symmetric);
+}
+
+.li-journal-card-title {
+  font-family: var(--font-narrative);
+  color: var(--color-primary);
+  border-bottom: 1px solid var(--color-gold-20);
+  padding-bottom: 0.25rem;
+  width: fit-content;
+  transition: color 420ms var(--ease-symmetric), border-color 420ms var(--ease-symmetric);
+}
+
+@media (hover: hover) {
+  .group:hover .li-journal-card-line {
+    opacity: 1;
+  }
+  .group:hover .li-journal-card-title {
+    color: var(--color-gold);
+    border-color: rgba(255, 231, 146, 0.45);
+  }
+}
+
+.group:focus-visible .li-journal-card-line {
+  opacity: 1;
+}
+
+/* Search box gold-cyan border pulse — compositor-only: static gold border on
+   the element plus a pre-painted cyan glow overlay (::after) pulsing opacity. */
+.search-glow {
+  position: relative;
+  border-color: rgba(255, 231, 146, 0.45);
+}
+
+.search-glow::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid rgba(133, 255, 242, 0.45);
+  box-shadow: 0 0 20px rgba(133, 255, 242, 0.15), 0 0 40px rgba(133, 255, 242, 0.08);
+  pointer-events: none;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .search-glow::after {
+    animation: search-glow 4s ease-in-out infinite;
+  }
+}
+
+@keyframes search-glow {
+  0%, 100% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Motion Prompt #080 · MIT License (c) 2026 Shohei Ohtaki · showheyohtaki.github.io/motion-prompt/#080
+   Search highlight ink sweep (pure compositor scaleX; static fallback under reduced motion). */
+.li-hl-mark {
+  position: relative;
+  display: inline;
+  z-index: 0;
+  background: transparent;
+  color: var(--color-gold);
+  padding-inline: 0.15rem;
+  border-radius: 0.25rem;
+}
+
+.li-hl-mark::before {
+  content: '';
+  position: absolute;
+  inset: 0.08em 0;
+  z-index: -1;
+  border-radius: 0.25rem;
+  background: rgba(255, 231, 146, 0.22);
+  transform-origin: left center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .li-hl-mark::before {
+    animation: li-hl-sweep 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+@keyframes li-hl-sweep {
+  from {
+    transform: scaleX(0);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+/* ========== Conversation dock: questions above the reading position ========== */
+/* The dock row stays cleanly in normal flow below the input hint so answer lines
+   never bleed behind New Chat and no opaque bluish block interrupts the backdrop. */
+.recall-fixed-controls--floating {
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+
+/* Smooth top alpha dissolve at the top edge of the answer scroll pane (zero color block). */
+.recall-scroll-pane--under {
+  padding-top: 1rem;
+  padding-bottom: 4rem;
+  mask-image: linear-gradient(transparent 0, rgb(0 0 0 / 0.35) 0.45rem, #000 1.25rem);
+  scroll-padding-top: 1rem;
+}
+
+.turn-dock {
+  position: relative;
+  z-index: 25;
+  display: flex;
+  height: var(--turn-dock-height);
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.25rem;
+  /* Lines up with the text inside the search field and the answer card. */
+  padding-inline: 0.8125rem;
+  background: transparent;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.turn-dock-reset {
+  display: inline-flex;
+  flex-shrink: 0;
+  height: 100%;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--color-cyan);
+  font-family: var(--font-control);
+  font-size: var(--text-label);
+  letter-spacing: 0.08em;
+  opacity: 0.8;
+  white-space: nowrap;
+  transition: opacity 420ms var(--ease-symmetric);
+}
+
+.turn-dock-reset .material-symbols-outlined {
+  font-size: 1rem;
+  letter-spacing: normal;
+}
+
+button.turn-dock-reset,
+.turn-dock-more {
+  cursor: pointer;
+}
+
+.turn-dock-nav {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+}
+
+.turn-dock-row {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 0.5rem;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+}
+
+.turn-dock-row::-webkit-scrollbar {
+  display: none;
+}
+
+.turn-dock-row[data-more-before],
+.turn-dock-row[data-more-after] {
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 var(--turn-fade-before, 0px) calc(100% - var(--turn-fade-after, 0px)),
+    transparent
+  );
+}
+
+.turn-dock-row[data-more-before] {
+  --turn-fade-before: 1rem;
+}
+
+.turn-dock-row[data-more-after] {
+  --turn-fade-after: 1rem;
+}
+
+/* Points at the questions that do not fit: onward, or back from the end. */
+.turn-dock-more {
+  display: flex;
+  width: 2rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  color: var(--color-gold);
+  opacity: 0.8;
+  animation: turn-dock-more-in 420ms var(--ease-symmetric);
+  transition: opacity 420ms var(--ease-symmetric);
+}
+
+.turn-dock-glyph {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.turn-dock-more .turn-dock-glyph {
+  transition: transform 560ms var(--ease-glide);
+}
+
+.turn-dock-more[data-toward="before"] .turn-dock-glyph {
+  transform: rotate(-180deg);
+}
+
+/* Always the last thing in the row, whatever the row holds. */
+.turn-dock-end {
+  display: flex;
+  width: 1.25rem;
+  height: 100%;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  color: var(--color-gold);
+  cursor: pointer;
+  opacity: 0.8;
+  transition: opacity 420ms var(--ease-symmetric), visibility 420ms;
+}
+
+.turn-dock-end:disabled {
+  opacity: 0;
+  visibility: hidden;
+}
+
+@keyframes turn-dock-more-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.turn-dock-slot {
+  width: 7.5rem;
+  height: 1.875rem;
+  flex-shrink: 0;
+}
+
+.turn-dock-surface {
+  border: 1px solid rgba(255, 231, 146, 0.16);
+  background: rgba(255, 231, 146, 0.08);
+  color: var(--color-primary);
+  font-family: var(--font-narrative);
+}
+
+.turn-dock-chip {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  padding-inline: 0.625rem;
+  cursor: pointer;
+  font-size: var(--text-label);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: border-color 420ms var(--ease-symmetric), color 420ms var(--ease-symmetric);
+}
+
+.turn-dock-chip:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Exactly one form of a question shows: in the thread, in the row, or in the air. */
+[data-turn-bubble][data-away] {
+  opacity: 0;
+}
+
+.turn-dock-slot[data-away] {
+  visibility: hidden;
+}
+
+/* Spans the controls and the pane, so a bubble can cross the pane's edge. */
+.turn-flight-stage {
+  position: absolute;
+  z-index: 30;
+  overflow: hidden;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Drawn by lib/turn-flight: every layer moves by transform and opacity alone. */
+.turn-flight {
+  position: absolute;
+  z-index: 30;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.turn-flight-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform, opacity;
+}
+
+/* Solid while crossing the answer or another bubble, so text never shows through. */
+.turn-flight-veil {
+  border: 0 solid transparent;
+  background: #000;
+}
+
+.turn-flight-window {
+  overflow: hidden;
+}
+
+.turn-flight-full {
+  color: var(--color-primary);
+  font-family: var(--font-narrative);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.turn-flight-short {
+  overflow: hidden;
+  color: var(--color-primary);
+  font-family: var(--font-narrative);
+  font-size: var(--text-label);
+  padding-inline: calc(0.625rem + 1px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.turn-dock-shape {
+  border-radius: 0.625rem;
+}
+
+.turn-dock-number {
+  display: grid;
+  color: var(--color-gold);
+  font-family: var(--font-divine);
+  font-size: var(--text-label);
+  font-weight: 600;
+  line-height: 1;
+  place-items: center;
+}
+
+@media (min-width: 640px) {
+  .turn-dock {
+    padding-inline: 1.3125rem;
+  }
+}
+
+.turn-dock-chip > .turn-dock-number {
+  display: none;
+}
+
+/* Too narrow for words: each question becomes a numbered node. */
+@media (max-width: 639.98px) {
+  .recall-composition {
+    --turn-dock-height: 2.25rem;
+  }
+
+  .turn-dock {
+    gap: 0.875rem;
+  }
+
+  .turn-dock-slot {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+
+  .turn-dock-chip {
+    position: relative;
+    overflow: visible;
+    padding: 0;
+  }
+
+  .turn-dock-shape {
+    border-radius: 0.75rem;
+  }
+
+  .turn-dock-words {
+    display: none;
+  }
+
+  .turn-dock-chip > .turn-dock-number {
+    position: absolute;
+    display: grid;
+    inset: 0;
+  }
+
+  /* As tall as the row, without growing the node. */
+  .turn-dock-chip::after {
+    position: absolute;
+    inset: -0.375rem -0.25rem;
+    content: "";
+  }
+
+  /* Past the last node it would count as more to scroll to. */
+  .turn-dock-slot:last-child .turn-dock-chip::after {
+    right: 0;
+  }
+
+}
+
+@media (hover: hover) {
+  button.turn-dock-reset:hover,
+  .turn-dock-more:hover,
+  .turn-dock-end:enabled:hover {
+    opacity: 1;
+  }
+
+  .turn-dock-chip:hover {
+    color: var(--color-gold);
+    border-color: rgba(255, 231, 146, 0.4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-dock-row {
+    scroll-behavior: auto;
+  }
+
+  .turn-dock-more,
+  .turn-dock-more .turn-dock-glyph {
+    animation: none;
+    transition: none;
+  }
+}

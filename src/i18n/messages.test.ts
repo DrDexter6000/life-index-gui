@@ -242,6 +242,7 @@ describe('i18n messages', () => {
 
     const errorKeys = [
       'publicLinkErrorTimeout',
+      'publicLinkErrorPortInUse',
       'publicLinkErrorCloudflaredMissing',
       'publicLinkErrorScriptMissing',
       'publicLinkErrorStartFailed',
@@ -251,15 +252,21 @@ describe('i18n messages', () => {
       expect(zh[key]).toBeTruthy();
       expect(zh[key]).toMatch(/[\u4e00-\u9fff]/);
     }
-    expect(zh.publicLinkErrorTimeout).toContain('v1.1');
-    expect(en.publicLinkErrorTimeout).toMatch(/planned for v1\.1/i);
+    // Timeouts point at the shipped long-term channels, not at a roadmap.
+    expect(zh.publicLinkErrorTimeout).toContain('Tailscale Serve');
+    expect(en.publicLinkErrorTimeout).toContain('Tailscale Serve');
+    expect(zh.publicLinkErrorPortInUse).toContain('15173');
+    expect(en.publicLinkErrorPortInUse).toContain('15173');
+    expect(en.publicLinkErrorPortInUse).toMatch(/already in use/i);
     expect(zh.publicLinkCancelGenerating).toBe('取消生成');
     expect(en.publicLinkCancelGenerating).toBe('Cancel generation');
   });
 
-  it('explains Tailscale serve setup and the honest v1.0/v1.1 remote split', () => {
-    expect(zh.hostAgentTailscaleServeNotConfigured).toContain('tailscale serve --bg 5173');
-    expect(en.hostAgentTailscaleServeNotConfigured).toContain('tailscale serve --bg 5173');
+  it('explains Tailscale serve setup and the host-agent connection actions', () => {
+    for (const key of ['hostAgentTailscaleServeNotConfigured', 'hostAgentPairBlockedServeOff'] as const) {
+      expect(zh[key]).toContain('tailscale serve --bg 5180');
+      expect(en[key]).toContain('tailscale serve --bg 5180');
+    }
     expect(zh.hostAgentTailscaleServeNotConfigured).toContain('尚未开启转发');
     expect(zh.hostAgentConfigClearConfirm).toBe('确认清除连接');
     expect(en.hostAgentConfigClearConfirm).toBeTruthy();
@@ -269,55 +276,71 @@ describe('i18n messages', () => {
     expect(zh.hostAgentBuiltinOrbitUnreachable).toContain('npm run start');
   });
 
-  it('keeps the remote band honest: temporary v1.0 link, planned v1.1 pairing, no dead QR copy', () => {
-    const zhAny = zh as Record<string, unknown>;
-    const enAny = en as Record<string, unknown>;
-    // The dead pairing-QR copy must stay dead — v1.0 mints no long-term codes.
-    for (const key of [
+  it('pins the live pairing and revocation copy in both languages', () => {
+    const liveKeys = [
+      'hostAgentChannelReady',
+      'hostAgentChannelRecommended',
+      'hostAgentChannelTemporary',
+      'hostAgentSessionSummaryLabel',
+      'hostAgentActiveCodesLabel',
+      'hostAgentActiveSessionsLabel',
+      'hostAgentChannelLabel',
+      'hostAgentCodeTtlLabel',
+      'hostAgentCustomOriginLabel',
+      'hostAgentCustomOriginInvalid',
       'hostAgentPairGenerate',
-      'hostAgentPairGenerating',
+      'hostAgentPairBlockedNoTailscale',
       'hostAgentPairQrAlt',
-      'hostAgentPairScanHint',
-      'hostAgentPairScanHintCustom',
-      'hostAgentPairUrlLabel',
       'hostAgentPairUrlCopy',
       'hostAgentPairUrlCopied',
       'hostAgentPairUrlCopyFailed',
       'hostAgentOneTimeCodeLabel',
       'hostAgentExpiresLabel',
-      'hostAgentCodeTtlSeconds',
-      'hostAgentCustomOriginLabel',
-      'hostAgentChannelLabel',
-      'hostAgentCodeTtlLabel',
       'hostAgentRevokeAll',
-      'hostAgentRevoking',
-      'hostAgentRevokeSuccess',
-      'hostAgentChannelRecommended',
-    ] as const) {
+      'hostAgentRevokeConfirm',
+      'hostAgentRevokeCancel',
+    ] as const;
+    for (const key of liveKeys) {
+      expect(en[key]).toBeTruthy();
+      expect(zh[key]).toBeTruthy();
+    }
+
+    for (const messages of [zh, en]) {
+      expect(messages.hostAgentCodeTtlSeconds).toContain('{{seconds}}');
+      expect(messages.hostAgentPairCodeLifetimeNote).toContain('{{seconds}}');
+      expect(messages.hostAgentRevokeSuccess).toContain('{{codes}}');
+      expect(messages.hostAgentRevokeSuccess).toContain('{{sessions}}');
+      expect(messages.hostAgentPairListenerNote).toContain('LIFE_INDEX_REMOTE_AUTH_ENABLED=1');
+      expect(messages.hostAgentCustomOriginInvalid).toContain('https://');
+      for (const key of ['hostAgentRemoteLongTermDesc', 'hostAgentCustomHttpsDesc'] as const) {
+        expect(messages[key]).toMatch(/pair|配对/i);
+      }
+    }
+    expect(zh.hostAgentRevokeDesc).toContain('公开链接');
+    expect(en.hostAgentRevokeDesc).toMatch(/Public Link/);
+    expect(zh.hostAgentRemoteQuickLinkNote).toContain('npm run remote-link:start');
+    expect(en.hostAgentRemoteQuickLinkNote).toContain('npm run remote-link:start');
+  });
+
+  it('retires every planned-for-v1.1 remote string', () => {
+    const zhAny = zh as Record<string, unknown>;
+    const enAny = en as Record<string, unknown>;
+    for (const key of [
+      'hostAgentPlannedV11Badge',
+      'hostAgentPairingPlannedBody',
+      'hostAgentChannelV1Available',
+    ]) {
       expect(zhAny[key]).toBeUndefined();
       expect(enAny[key]).toBeUndefined();
     }
 
-    // Planned-state badges speak the roadmap, never milestone-unlock copy.
-    expect(zh.hostAgentPlannedV11Badge).toBe('规划中 · v1.1');
-    expect(en.hostAgentPlannedV11Badge).toBe('Planned · v1.1');
-    expect(zh.hostAgentChannelV1Available).toBe('v1.0 可用');
-    expect(en.hostAgentChannelV1Available).toBe('Available in v1.0');
-    expect(zh.hostAgentPairingPlannedBody).toContain('公开链接');
-    expect(zh.hostAgentPairingPlannedBody).toContain('npm run remote-link:start');
-    expect(zh.hostAgentPairingPlannedBody).toContain('v1.1');
-    expect(zh.hostAgentPairingPlannedBody).toContain('会话吊销');
-    expect(en.hostAgentPairingPlannedBody).toMatch(/Public Link/i);
-    expect(en.hostAgentPairingPlannedBody).toContain('npm run remote-link:start');
-    expect(en.hostAgentPairingPlannedBody).toContain('v1.1');
-    expect(en.hostAgentPairingPlannedBody).toMatch(/session revocation/i);
-    for (const value of [zh.hostAgentPlannedV11Badge, en.hostAgentPlannedV11Badge, zh.hostAgentPairingPlannedBody, en.hostAgentPairingPlannedBody]) {
-      expect(value).not.toMatch(/SEALED|解锁/);
+    const remoteKey = /^(publicLink|hostAgent)/;
+    for (const messages of [zh, en]) {
+      const stale = Object.entries(messages)
+        .filter(([key, value]) => remoteKey.test(key) && /v1\.1|规划中|planned/i.test(value))
+        .map(([key]) => key);
+      expect(stale).toEqual([]);
     }
-    expect(zh.hostAgentRemoteLongTermDesc).toContain('临时加密通道');
-    expect(en.hostAgentRemoteLongTermDesc).toMatch(/temporary encrypted tunnel/i);
-    expect(zh.hostAgentRemoteQuickLinkNote).toContain('v1.0 唯一开放的手机通道');
-    expect(en.hostAgentRemoteQuickLinkNote).toMatch(/only mobile channel open in v1\.0/i);
   });
 
   it('unifies system-page tree naming on the plain-language archive tree', () => {

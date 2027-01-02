@@ -178,8 +178,7 @@ function versionGte(actual, minimum) {
   return comparison == null ? false : comparison >= 0;
 }
 
-// Same floor the backend handshake enforces. backend/core/contracts.py owns it;
-// backend/adapter/cli_adapter.py only re-exports it, so never parse the adapter.
+// Same floor the backend handshake enforces; backend/core/contracts.py is the sole SSOT.
 function readCliMinimumVersion(repoRoot) {
   try {
     const text = readFileSync(join(repoRoot, 'backend', 'core', 'contracts.py'), 'utf8');

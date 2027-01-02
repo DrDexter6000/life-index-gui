@@ -70,7 +70,7 @@ function renderMarkdownToSafeHtml(
       },
       paragraph({ tokens }: Tokens.Paragraph) {
         const inner = this.parser.parseInline(tokens);
-        return `<p class="leading-[1.8] mb-5 text-[0.9375rem]" style="color: var(--color-primary); font-family: var(--font-narrative)">${inner}</p>`;
+        return `<p class="leading-[1.8] mb-5 text-[0.9375rem] font-narrative" style="color: var(--color-primary)">${inner}</p>`;
       },
       strong({ tokens }: Tokens.Strong) {
         return `<strong style="color: var(--color-gold)">${this.parser.parseInline(tokens)}</strong>`;

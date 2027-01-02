@@ -58,12 +58,11 @@ function RouteBoundaryFallback({ error }: { error?: Error }) {
         type="button"
         onClick={() => window.location.reload()}
         data-testid="route-boundary-retry"
-        className="cursor-pointer rounded-full px-5 py-2 text-xs font-medium transition-colors duration-300 hover:border-white/25 hover:text-[var(--color-primary)]"
+        className="cursor-pointer rounded-full px-5 py-2 text-xs font-medium transition-colors duration-300 hover:border-white/25 hover:text-[var(--color-primary)] font-control"
         style={{
           background: 'transparent',
           color: 'var(--color-muted)',
           border: '1px solid rgba(255, 255, 255, 0.08)',
-          fontFamily: 'var(--font-control)',
           letterSpacing: '0.08em',
           textTransform: 'uppercase',
         }}

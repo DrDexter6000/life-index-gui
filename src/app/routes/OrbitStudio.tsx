@@ -61,8 +61,7 @@ export default function OrbitStudio() {
       <div className="mb-4 flex items-center justify-between">
         <Link
           to="/archives"
-          className="inline-flex items-center gap-1.5 text-xs uppercase tracking-widest text-[var(--color-muted)] transition-colors duration-300 hover:text-[var(--color-primary)]"
-          style={{ fontFamily: 'var(--font-control)' }}
+          className="inline-flex items-center gap-1.5 text-xs uppercase tracking-widest text-[var(--color-muted)] transition-colors duration-300 hover:text-[var(--color-primary)] font-control"
         >
           <span className="material-symbols-outlined text-base" aria-hidden="true">
             arrow_back
@@ -72,7 +71,7 @@ export default function OrbitStudio() {
       </div>
 
       <section className="li-page-header" aria-label={title}>
-        <h1 className="li-page-title" style={{ fontFamily: 'var(--font-divine)' }}>
+        <h1 className="li-page-title font-divine">
           {title}
         </h1>
         <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-[var(--color-secondary)]">
@@ -126,8 +125,7 @@ function OrbitModuleBlueprintView({ moduleId }: { moduleId: string }) {
           </p>
           <Link
             to={studioBackLink}
-            className="inline-flex w-56 items-center justify-center gap-2 rounded-full border border-white/10 px-4 py-2.5 text-xs uppercase tracking-wider text-[var(--color-cyan)] transition-colors duration-300 hover:text-[var(--color-primary)]"
-            style={{ fontFamily: 'var(--font-control)' }}
+            className="inline-flex w-56 items-center justify-center gap-2 rounded-full border border-white/10 px-4 py-2.5 text-xs uppercase tracking-wider text-[var(--color-cyan)] transition-colors duration-300 hover:text-[var(--color-primary)] font-control"
           >
             <span className="material-symbols-outlined text-base" aria-hidden="true">
               arrow_back
@@ -153,8 +151,7 @@ function OrbitModuleBlueprintView({ moduleId }: { moduleId: string }) {
       <div className="li-workbench mb-4 flex items-center justify-between">
         <Link
           to={studioBackLink}
-          className="inline-flex items-center gap-1.5 text-xs uppercase tracking-widest text-[var(--color-muted)] transition-colors duration-300 hover:text-[var(--color-primary)]"
-          style={{ fontFamily: 'var(--font-control)' }}
+          className="inline-flex items-center gap-1.5 text-xs uppercase tracking-widest text-[var(--color-muted)] transition-colors duration-300 hover:text-[var(--color-primary)] font-control"
         >
           <span className="material-symbols-outlined text-base" aria-hidden="true">
             arrow_back
@@ -163,8 +160,7 @@ function OrbitModuleBlueprintView({ moduleId }: { moduleId: string }) {
         </Link>
         <Link
           to="/archives"
-          className="inline-flex items-center gap-1 text-xs uppercase tracking-widest text-[var(--color-muted)] transition-colors duration-300 hover:text-[var(--color-primary)]"
-          style={{ fontFamily: 'var(--font-control)' }}
+          className="inline-flex items-center gap-1 text-xs uppercase tracking-widest text-[var(--color-muted)] transition-colors duration-300 hover:text-[var(--color-primary)] font-control"
         >
           <span>{t('archives')}</span>
         </Link>
@@ -180,13 +176,12 @@ function OrbitModuleBlueprintView({ moduleId }: { moduleId: string }) {
         </span>
 
         <p
-          className="mb-2 text-xs uppercase tracking-widest text-[var(--color-muted)]"
-          style={{ fontFamily: 'var(--font-order)' }}
+          className="mb-2 text-xs uppercase tracking-widest text-[var(--color-muted)] font-order"
         >
           {runtimeLabel} · {statusLabel}
         </p>
 
-        <h1 className="li-panel-title mb-3 text-xl" style={{ fontFamily: 'var(--font-divine)' }}>
+        <h1 className="li-panel-title mb-3 text-xl font-divine!">
           {t(mod.titleKey)}
         </h1>
         <p className="mx-auto mb-7 max-w-lg text-sm leading-relaxed text-[var(--color-secondary)]">
@@ -210,8 +205,7 @@ function OrbitModuleBlueprintView({ moduleId }: { moduleId: string }) {
         >
           <Link
             to={studioBackLink}
-            className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/10 px-4 py-2.5 text-xs uppercase tracking-wider text-[var(--color-primary)] transition-colors duration-300 hover:border-[var(--color-gold)]/40 hover:text-[var(--color-gold)]"
-            style={{ fontFamily: 'var(--font-control)' }}
+            className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/10 px-4 py-2.5 text-xs uppercase tracking-wider text-[var(--color-primary)] transition-colors duration-300 hover:border-[var(--color-gold)]/40 hover:text-[var(--color-gold)] font-control"
           >
             <span className="material-symbols-outlined text-base" aria-hidden="true">
               grid_view
@@ -221,8 +215,7 @@ function OrbitModuleBlueprintView({ moduleId }: { moduleId: string }) {
           {hasOrbitGuideAction && (
             <Link
               to="/maintenance/host-agent"
-              className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--color-cyan)]/25 px-4 py-2.5 text-xs uppercase tracking-wider text-[var(--color-cyan)] transition-colors duration-300 hover:border-[var(--color-cyan)]/50 hover:text-[var(--color-primary)]"
-              style={{ fontFamily: 'var(--font-control)' }}
+              className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--color-cyan)]/25 px-4 py-2.5 text-xs uppercase tracking-wider text-[var(--color-cyan)] transition-colors duration-300 hover:border-[var(--color-cyan)]/50 hover:text-[var(--color-primary)] font-control"
             >
               <span>{t('orbitConnectGuideLink')}</span>
               <span className="material-symbols-outlined text-base" aria-hidden="true">

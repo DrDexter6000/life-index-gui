@@ -67,8 +67,7 @@ export default function IndexTreeDiagnostics({ embedded = false }: { embedded?: 
       {!embedded && (
         <section className="mb-6 text-center" aria-label={t('indexTreeDiagnostics')}>
           <h2
-            className="mb-1.5 text-lg font-normal tracking-[0.06em] text-[var(--color-primary)]"
-            style={{ fontFamily: 'var(--font-divine)' }}
+            className="mb-1.5 text-lg font-normal tracking-[0.06em] text-[var(--color-primary)] font-divine"
           >
             {t('indexTreeDiagnostics')}
           </h2>
@@ -123,7 +122,7 @@ export default function IndexTreeDiagnostics({ embedded = false }: { embedded?: 
                   <span className="text-sm font-medium text-[var(--color-primary)]">
                     {facet === 'topic' ? getTopicName(value.value, lang) : value.value}
                   </span>
-                  <span className="text-xs text-[var(--color-cyan)]" style={{ fontFamily: 'var(--font-order)' }}>{value.count}</span>
+                  <span className="text-xs text-[var(--color-cyan)] font-order">{value.count}</span>
                 </span>
                 <span className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
                   {value.sample_entry_pointers.map((pointer) => (

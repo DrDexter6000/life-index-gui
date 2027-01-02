@@ -16,12 +16,15 @@ import type {
 } from '@/api/generated';
 import type {
   BacklinksStatus,
+  DeletedEntryItem,
   EntryKind,
   JournalAttachment,
   JournalDetail,
   JournalSummary,
   LinkedEntryRef,
-} from '@/lib/api-client';
+} from './domain-types';
+
+export type { DeletedEntryItem } from './domain-types';
 
 const DIGEST_PATH_RE = /(?:^|\/)digest_(\d{4}-\d{2}-\d{2})(?:\.md)?$/i;
 const DIGEST_ROUTE_RE = /^digest\/(\d{4}-\d{2}-\d{2})$/i;
@@ -626,15 +629,6 @@ export function normalizeDigestListItem(raw: unknown): JournalSummary | null {
     project: null,
     entryKind: 'digest',
   };
-}
-
-export interface DeletedEntryItem {
-  id: string;
-  relPath: string;
-  title: string;
-  date: string;
-  entryKind: EntryKind;
-  deletedAt: string | null;
 }
 
 export function normalizeDeletedEntryItem(raw: unknown): DeletedEntryItem | null {

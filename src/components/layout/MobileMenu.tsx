@@ -53,7 +53,6 @@ const MOBILE_DROPDOWN_STYLE = {
   padding: '0.625rem',
   boxShadow: '0 18px 36px var(--color-black-50)',
   transformOrigin: 'top right',
-  fontFamily: 'var(--font-control)',
   willChange: 'opacity, transform',
   zIndex: 100,
 } as const satisfies CSSProperties;
@@ -146,7 +145,6 @@ const MOBILE_LANGUAGE_BUTTON_ACTIVE_STYLE = {
   justifyContent: 'center',
   fontSize: '0.75rem',
   fontWeight: 500,
-  fontFamily: 'var(--font-control)',
   letterSpacing: '0.06em',
   borderRadius: '9999px',
   background: 'transparent',
@@ -161,7 +159,6 @@ const MOBILE_LANGUAGE_BUTTON_INACTIVE_STYLE = {
   justifyContent: 'center',
   fontSize: '0.75rem',
   fontWeight: 500,
-  fontFamily: 'var(--font-control)',
   letterSpacing: '0.06em',
   borderRadius: '9999px',
   background: 'transparent',
@@ -171,7 +168,6 @@ const MOBILE_LANGUAGE_BUTTON_INACTIVE_STYLE = {
 const MOBILE_LANGUAGE_SEPARATOR_STYLE = {
   color: 'var(--color-secondary)',
   fontSize: '0.75rem',
-  fontFamily: 'var(--font-control)',
 } as const satisfies CSSProperties;
 
 const MOBILE_FOOTER_STYLE = {
@@ -182,7 +178,6 @@ const MOBILE_FOOTER_STYLE = {
 const MOBILE_STATUS_LABEL_STYLE = {
   fontSize: '0.75rem',
   fontWeight: 600,
-  fontFamily: 'var(--font-control)',
   letterSpacing: '0.08em',
   textTransform: 'uppercase',
   color: 'var(--color-primary)',
@@ -361,7 +356,7 @@ export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, c
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8, scale: 0.985 }}
             transition={{ duration: 0.62, ease: [0.42, 0, 0.25, 1] }}
-            className="absolute lg:hidden"
+            className="absolute lg:hidden font-control"
             style={MOBILE_DROPDOWN_STYLE}
           >
             {/* Top highlight line */}
@@ -437,7 +432,7 @@ export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, c
                   aria-label={t('orbitMobileStatusDot')}
                 />
                 <span
-                  className="truncate"
+                  className="truncate font-control"
                   style={MOBILE_STATUS_LABEL_STYLE}
                   data-testid="mobile-orbit-label"
                 >
@@ -459,7 +454,7 @@ export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, c
                   onClick={() => {
                     if (lang !== 'zh') setLang('zh');
                   }}
-                  className="relative z-10 transition-colors duration-200"
+                  className="relative z-10 transition-colors duration-200 font-control"
                   style={mobileLanguageStyles.zh}
                   onMouseEnter={(e) => {
                     if (lang !== 'zh') {
@@ -476,7 +471,7 @@ export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, c
                 >
                   中
                 </button>
-                <span className="relative z-10" style={MOBILE_LANGUAGE_SEPARATOR_STYLE} aria-hidden="true">/</span>
+                <span className="relative z-10 font-control" style={MOBILE_LANGUAGE_SEPARATOR_STYLE} aria-hidden="true">/</span>
                 <button
                   type="button"
                   aria-label={t('switchToEn')}
@@ -484,7 +479,7 @@ export function MobileMenu({ navItemRenderStates, isOpen, onClose, onNavClick, c
                   onClick={() => {
                     if (lang !== 'en') setLang('en');
                   }}
-                  className="relative z-10 transition-colors duration-200"
+                  className="relative z-10 transition-colors duration-200 font-control"
                   style={mobileLanguageStyles.en}
                   onMouseEnter={(e) => {
                     if (lang !== 'en') {

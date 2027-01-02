@@ -44,10 +44,7 @@ export function ChronologicalGreetings() {
       />
       <p
         data-testid="chronological-greeting"
-        className={`li-page-title relative ${isEnglish ? 'home-greeting-title--en' : ''}`}
-        style={{
-          fontFamily: 'var(--font-narrative)',
-        }}
+        className={`li-page-title relative ${isEnglish ? 'home-greeting-title--en' : ''} font-narrative`}
       >
         {t(isEnglish ? keys.en : keys.cn)}
       </p>

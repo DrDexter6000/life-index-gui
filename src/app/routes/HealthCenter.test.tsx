@@ -3,6 +3,7 @@ import { render, screen, fireEvent, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import i18n from '@/i18n';
+import { HealthCheckSchema } from '@/lib/schemas';
 import HealthCenter, { localizeHealthMessage } from './HealthCenter';
 
 // Mock hooks — configured per test
@@ -936,5 +937,184 @@ describe('HealthCenter', () => {
     expect(outcome).toHaveClass('border-l-2');
     expect(outcome.className).not.toMatch(/rounded|bg-/);
     expect(screen.getByTestId('index-health-state')).toHaveTextContent('需要关注');
+  });
+});
+
+// ── Real run_handshake payload shapes (backend/core/handshake.py) ─────────
+
+const incompatibleHandshake = {
+  status: 'incompatible',
+  cli_available: true,
+  compatible: false,
+  upgrade_required: true,
+  package_version: '2.0.0',
+  repo_version: '2.0.0',
+  onboarding_schema_version: null,
+  minimum_repo_version: '2.1.0',
+  health_status: null,
+  checks: [],
+  health: null,
+  error: {
+    code: 'CLI_VERSION_UNSUPPORTED',
+    message: 'Life Index CLI 版本过低（2.0.0），GUI 需要 CLI 2.1.0 或更新版本，请先升级 CLI。',
+  },
+};
+
+const healthSchemaInvalidHandshake = {
+  status: 'degraded',
+  cli_available: true,
+  compatible: true,
+  upgrade_required: false,
+  package_version: '2.1.0',
+  repo_version: '2.1.0',
+  onboarding_schema_version: '2.0',
+  minimum_repo_version: '2.1.0',
+  health_status: null,
+  checks: [],
+  health: null,
+  error: {
+    code: 'CLI_HEALTH_INVALID',
+    message: 'CLI 健康检查载荷不符合 m16.health.v0 契约。',
+    detail: "CLI payload schema_version mismatch: expected 'm16.health.v0', got '<redacted-path>'",
+  },
+};
+
+const unavailableHandshake = {
+  status: 'unavailable',
+  cli_available: false,
+  compatible: false,
+  upgrade_required: false,
+  package_version: null,
+  repo_version: null,
+  onboarding_schema_version: null,
+  minimum_repo_version: '2.1.0',
+  health_status: null,
+  checks: [],
+  health: null,
+  error: {
+    code: 'CLI_UNAVAILABLE',
+    message: '无法启动 Life Index CLI，请确认 CLI 已安装并在 PATH 中。',
+    returncode: -3,
+  },
+};
+
+const unhealthyHandshake = {
+  status: 'unhealthy',
+  cli_available: true,
+  compatible: true,
+  upgrade_required: false,
+  package_version: '2.1.0',
+  repo_version: '2.1.0',
+  onboarding_schema_version: '2.0',
+  minimum_repo_version: '2.1.0',
+  health_status: 'unhealthy',
+  checks: [{ name: 'archive_link', status: 'error' }],
+  health: {
+    success: true,
+    schema_version: 'm16.health.v0',
+    data: { status: 'unhealthy', checks: [{ name: 'archive_link', status: 'error' }] },
+  },
+  error: null,
+};
+
+const degradedHandshake = {
+  status: 'degraded',
+  cli_available: true,
+  compatible: true,
+  upgrade_required: false,
+  package_version: '2.1.0',
+  repo_version: '2.1.0',
+  onboarding_schema_version: '2.0',
+  minimum_repo_version: '2.1.0',
+  health_status: 'degraded',
+  checks: [],
+  health: {
+    success: true,
+    schema_version: 'm16.health.v0',
+    data: { status: 'degraded', warnings: ['stale_index_tree'] },
+  },
+  error: { code: 'CLI_HEALTH_UNAVAILABLE', message: 'CLI 已兼容但健康检查失败，功能可能受限。', returncode: -1 },
+};
+
+const okHandshake = {
+  status: 'ok',
+  cli_available: true,
+  compatible: true,
+  upgrade_required: false,
+  package_version: '2.1.0',
+  repo_version: '2.1.0',
+  onboarding_schema_version: '2.0',
+  minimum_repo_version: '2.1.0',
+  health_status: 'healthy',
+  checks: [{ name: 'data_directory', status: 'ok' }],
+  health: {
+    success: true,
+    schema_version: 'm16.health.v0',
+    data: { status: 'healthy', journal_count: 42 },
+  },
+  error: null,
+};
+
+describe('HealthCheckSchema', () => {
+  it.each([
+    ['incompatible (code, no returncode)', incompatibleHandshake],
+    ['CLI_HEALTH_INVALID (code + detail, no returncode)', healthSchemaInvalidHandshake],
+    ['unavailable (code + returncode)', unavailableHandshake],
+    ['unhealthy (error: null)', unhealthyHandshake],
+    ['degraded', degradedHandshake],
+    ['ok', okHandshake],
+  ])('accepts the real run_handshake %s shape', (_label, payload) => {
+    const result = HealthCheckSchema.safeParse(payload);
+    expect(result.success).toBe(true);
+  });
+
+  it('passes through additive handshake and error fields untouched', () => {
+    const result = HealthCheckSchema.safeParse({
+      ...okHandshake,
+      future_envelope_field: { nested: [1, 2] },
+      error: { code: 'E0001', message: 'm', future_error_field: { anything: true } },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('still rejects a non-string error message', () => {
+    const result = HealthCheckSchema.safeParse({ ...okHandshake, error: { code: 'X', message: 42 } });
+    expect(result.success).toBe(false);
+  });
+});
+
+describe('HealthCenter fail-closed handshake verdicts', () => {
+  it.each([
+    ['status: unhealthy', unhealthyHandshake, '状态降级', 'warning'],
+    ['status: incompatible (compatible: false)', incompatibleHandshake, '状态降级', 'warning'],
+    ['status: unavailable', unavailableHandshake, 'CLI 不可达', 'cloud_off'],
+  ])('never shows all-good when the handshake is %s', (_label, payload, expectedTitle, expectedIcon) => {
+    mockUseHealthCheck.mockReturnValue({
+      data: payload,
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+    });
+    renderHealthCenter();
+
+    const title = screen.getByTestId('health-status-title').textContent ?? '';
+    expect(title).toContain(expectedTitle);
+    expect(title).not.toContain('一切正常');
+    const icon = screen.getByTestId('health-status-icon').textContent ?? '';
+    expect(icon).toContain(expectedIcon);
+    expect(icon).not.toContain('check_circle');
+  });
+
+  it('surfaces the incompatible upgrade error message on the degraded verdict', () => {
+    mockUseHealthCheck.mockReturnValue({
+      data: incompatibleHandshake,
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+    });
+    renderHealthCenter();
+
+    expect(screen.getByText(/GUI 需要 CLI 2\.1\.0 或更新版本/)).toBeInTheDocument();
+    expect(screen.getByTestId('health-status-title').textContent).not.toContain('一切正常');
   });
 });

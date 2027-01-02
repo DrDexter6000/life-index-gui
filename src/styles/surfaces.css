@@ -1,0 +1,329 @@
+/* ==========
+   Surfaces — shared surface and control primitives.
+   Glass card, ether form field, gold checkbox, field placeholder voice,
+   panel card voice and the ghost button.
+   ========== */
+
+@layer utilities {
+  .glass-card {
+    background: var(--color-ether-surface);
+    border-radius: 24px;
+    transition: background-color 0.4s cubic-bezier(0.23, 1, 0.32, 1);
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* Gradient-fade border via ::before */
+  .glass-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 24px;
+    padding: 1px;
+    background: linear-gradient(180deg,
+      rgba(255,255,255,0.18) 0%,
+      rgba(255,255,255,0.05) 25%,
+      transparent 40%,
+      transparent 60%,
+      rgba(255,255,255,0.05) 75%,
+      rgba(255,255,255,0.18) 100%
+    );
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .glass-card::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 24px;
+    background: radial-gradient(
+      115% 85% at 50% 0%,
+      rgba(255, 231, 146, 0.095) 0%,
+      rgba(255, 231, 146, 0.03) 48%,
+      transparent 82%
+    );
+    opacity: 0;
+    transition: opacity 420ms var(--ease-symmetric);
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  /* Smooth golden fading border overlay — pure opacity fade-in AND fade-out */
+  .glass-card-hover-rim {
+    position: absolute;
+    inset: 0;
+    border-radius: 24px;
+    padding: 1px;
+    background: linear-gradient(180deg,
+      rgba(255, 231, 146, 0.42) 0%,
+      rgba(255, 231, 146, 0.14) 25%,
+      transparent 42%,
+      transparent 58%,
+      rgba(255, 231, 146, 0.14) 75%,
+      rgba(255, 231, 146, 0.42) 100%
+    );
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0;
+    transition: opacity 420ms var(--ease-symmetric);
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .glass-card:hover {
+    background: var(--color-ether-surface-hover);
+  }
+
+  .glass-card:hover::after,
+  .glass-card:hover > .glass-card-hover-rim {
+    opacity: 1;
+  }
+
+  /* Disable hover for no-hover class */
+  .glass-card.no-hover:hover {
+    background: var(--color-ether-surface);
+    transform: none;
+  }
+
+  .glass-card.no-hover:hover::after,
+  .glass-card.no-hover:hover > .glass-card-hover-rim {
+    opacity: 0;
+  }
+
+  .glass-card.no-hover:hover::before {
+    background: linear-gradient(180deg,
+      rgba(255,255,255,0.18) 0%,
+      rgba(255,255,255,0.05) 25%,
+      transparent 40%,
+      transparent 60%,
+      rgba(255,255,255,0.05) 75%,
+      rgba(255,255,255,0.18) 100%
+    );
+  }
+
+  /* Unified Ether form field — warm gold rim + subtle glow with symmetric 420ms fade-in/out */
+  .li-ether-input {
+    background-color: var(--color-ether-surface-ghost);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    transition-property: border-color, background-color, box-shadow;
+    transition-duration: 420ms;
+    transition-timing-function: var(--ease-symmetric);
+  }
+
+  .li-ether-input:hover {
+    border-color: rgba(255, 231, 146, 0.32);
+    background-color: rgba(255, 231, 146, 0.035);
+    box-shadow: 0 0 18px rgba(255, 231, 146, 0.06), inset 0 1px 0 rgba(255, 231, 146, 0.08);
+  }
+
+  .li-ether-input:focus {
+    outline: none;
+    border-color: rgba(255, 231, 146, 0.52);
+    background-color: rgba(255, 231, 146, 0.05);
+    box-shadow: 0 0 24px rgba(255, 231, 146, 0.11), inset 0 1px 0 rgba(255, 231, 146, 0.12);
+  }
+
+  /* Dark-gold accessible checkbox (replaces stark white browser native box) */
+  .li-gold-checkbox {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 1rem;
+    height: 1rem;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background-color: var(--color-ether-surface-ghost);
+    display: inline-grid;
+    place-content: center;
+    transition-property: border-color, background-color, box-shadow;
+    transition-duration: 240ms;
+    transition-timing-function: var(--ease-symmetric);
+  }
+
+  .li-gold-checkbox:hover {
+    border-color: var(--color-gold-40);
+    background-color: var(--color-gold-10);
+  }
+
+  .li-gold-checkbox:focus-visible {
+    outline: 2px solid var(--color-gold);
+    outline-offset: 2px;
+  }
+
+  .li-gold-checkbox:checked {
+    border-color: var(--color-gold);
+    background-color: var(--color-gold);
+    box-shadow: 0 0 10px var(--color-gold-20);
+  }
+
+  .li-gold-checkbox:checked::after {
+    content: '';
+    width: 0.34rem;
+    height: 0.56rem;
+    border-right: 2px solid var(--color-void);
+    border-bottom: 2px solid var(--color-void);
+    transform: rotate(42deg) translate(-0.5px, -1px);
+  }
+
+  .safe-margin-desktop {
+    margin: 2.5rem;
+  }
+
+  .safe-margin-mobile {
+    margin: 1.5rem;
+  }
+}
+
+.li-field-placeholder::placeholder {
+  color: var(--color-secondary);
+  font-family: var(--font-narrative);
+  font-size: var(--text-field-placeholder);
+  font-style: italic;
+  font-weight: 400;
+  line-height: 1.8;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.li-panel-card {
+  min-height: 7.75rem;
+}
+
+.li-panel-kicker {
+  color: var(--color-muted);
+  font-family: var(--font-order);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.li-panel-title {
+  color: var(--color-primary);
+  font-family: var(--font-control);
+  font-size: var(--text-control);
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  text-wrap: balance;
+}
+
+.li-panel-copy {
+  color: var(--color-secondary);
+  font-size: var(--text-label);
+  line-height: 1.7;
+}
+
+.li-panel-icon {
+  display: flex;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.035);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.08);
+}
+
+.li-panel-value {
+  font-family: var(--font-order);
+  font-size: 2.25rem;
+  line-height: 1;
+  letter-spacing: 0.04em;
+}
+
+/* Unified secondary ghost pill control: crisp warm-gold hover & active state across Write / Recall / Diagnostics. */
+.li-ghost-btn {
+  color: var(--color-muted);
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  transition:
+    background-color 260ms var(--ease-glide),
+    border-color 260ms var(--ease-glide),
+    color 260ms var(--ease-glide),
+    transform 160ms var(--ease-glide),
+    opacity 240ms var(--ease-glide);
+}
+
+.li-ghost-btn .material-symbols-outlined {
+  opacity: 0.82;
+  transition: color 260ms var(--ease-glide), opacity 260ms var(--ease-glide);
+}
+
+@media (hover: hover) {
+  .li-ghost-btn:hover:not(:disabled) {
+    background: rgba(255, 231, 146, 0.08);
+    border-color: rgba(255, 231, 146, 0.42);
+    color: var(--color-primary);
+  }
+
+  .li-ghost-btn:hover:not(:disabled) .material-symbols-outlined {
+    color: var(--color-gold);
+    opacity: 1;
+  }
+}
+
+.li-ghost-btn:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.li-ghost-btn[data-active='true'] {
+  background: rgba(255, 231, 146, 0.12);
+  border-color: rgba(255, 231, 146, 0.48);
+  color: var(--color-gold);
+}
+
+.li-ghost-btn[data-active='true'] .material-symbols-outlined {
+  color: var(--color-gold);
+  opacity: 1;
+}
+
+/* Unified cyan accent for AI+ features, smart enrichment helpers (location/weather), and key notices. */
+.li-ghost-btn--cyan {
+  color: rgba(133, 255, 242, 0.78);
+  background: rgba(133, 255, 242, 0.04);
+  border-color: rgba(133, 255, 242, 0.22);
+}
+
+.li-ghost-btn--cyan .material-symbols-outlined {
+  color: var(--color-cyan);
+  opacity: 0.88;
+}
+
+@media (hover: hover) {
+  .li-ghost-btn--cyan:hover:not(:disabled) {
+    background: rgba(133, 255, 242, 0.11);
+    border-color: rgba(133, 255, 242, 0.48);
+    color: var(--color-cyan);
+  }
+
+  .li-ghost-btn--cyan:hover:not(:disabled) .material-symbols-outlined {
+    color: var(--color-cyan);
+    opacity: 1;
+  }
+}
+
+.li-ghost-btn--cyan[data-active='true'] {
+  background: rgba(133, 255, 242, 0.14);
+  border-color: rgba(133, 255, 242, 0.52);
+  color: var(--color-cyan);
+}
+
+.li-ghost-btn--cyan[data-active='true'] .material-symbols-outlined {
+  color: var(--color-cyan);
+  opacity: 1;
+}
+
+/* GlassCard hover glow fix - CSS override for pointer-events-none limitation */
+.glass-card .card-glow {
+  transition: opacity 0.4s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.glass-card:hover .card-glow {
+  opacity: 1 !important;
+}

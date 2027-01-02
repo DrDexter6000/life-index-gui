@@ -31,7 +31,6 @@ const DESKTOP_NAV_CAPSULE_STYLE = {
   WebkitBackdropFilter: 'blur(9px) saturate(140%)',
   border: '1px solid rgba(255, 255, 255, 0.08)',
   boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08), 0 18px 50px rgba(0,0,0,0.28)',
-  fontFamily: 'var(--font-control)',
 } as const satisfies CSSProperties;
 
 const DESKTOP_DIVIDER_STYLE = {
@@ -194,8 +193,7 @@ export function TopNavBar() {
             />
           </div>
           <span
-            className="top-nav-brand-text text-[var(--text-nav-logo)] font-normal tracking-[0.15em] uppercase whitespace-nowrap"
-            style={{ fontFamily: 'var(--font-divine)' }}
+            className="top-nav-brand-text text-[var(--text-nav-logo)] font-normal tracking-[0.15em] uppercase whitespace-nowrap font-divine"
           >
             <span className="text-[var(--color-primary)]">Life Index</span>
             <span className="top-nav-brand-separator text-[var(--color-muted)] text-[0.75rem] opacity-50 mx-1">|</span>
@@ -207,7 +205,7 @@ export function TopNavBar() {
         <div className="hidden lg:flex items-center gap-3">
           <div
             ref={desktopCapsuleRef}
-            className="relative flex gap-1 items-center rounded-full p-1.5"
+            className="relative flex gap-1 items-center rounded-full p-1.5 font-control"
             style={DESKTOP_NAV_CAPSULE_STYLE}
             data-testid="desktop-nav-capsule"
           >
@@ -223,8 +221,8 @@ export function TopNavBar() {
                   active
                     ? 'text-[var(--color-gold)]'
                     : 'text-[var(--color-muted)] hover:text-[var(--color-primary)]'
-                }`}
-                style={{ fontFamily: 'var(--font-control)', letterSpacing: '0.08em', textTransform: 'uppercase' }}
+                } font-control`}
+                style={{ letterSpacing: '0.08em', textTransform: 'uppercase' }}
                 onClick={handleNavClick}
               >
                 <span className="font-medium">{item.cn}</span>
@@ -245,7 +243,7 @@ export function TopNavBar() {
               data-connection-state={orbitConnectionState}
               aria-haspopup="dialog"
               aria-expanded={orbitConsoleOpen}
-              className="inline-flex w-[144px] items-center justify-center gap-2 whitespace-nowrap rounded-full border border-[var(--color-cyan)]/20 bg-[var(--color-cyan)]/5 px-3.5 py-2.5 text-[0.75rem] font-medium text-[var(--color-cyan)] transition-colors hover:bg-[var(--color-cyan)]/10 hover:border-[var(--color-cyan)]/35"
+              className="inline-flex w-[144px] items-center justify-center gap-2 whitespace-nowrap rounded-full border border-[var(--color-cyan)]/20 bg-[var(--color-cyan)]/5 px-3.5 py-2.5 text-[0.75rem] font-medium text-[var(--color-cyan)] transition-colors hover:bg-[var(--color-cyan)]/10 hover:border-[var(--color-cyan)]/35 font-control"
               style={{ ...DESKTOP_NAV_CAPSULE_STYLE, letterSpacing: '0.08em', textTransform: 'uppercase' }}
               title={t('orbitTriggerHint')}
               onClick={handleOrbitToggle}

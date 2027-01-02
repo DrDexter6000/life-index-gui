@@ -1,5 +1,6 @@
 import { z, ZodError } from 'zod';
 import {
+  ApiClientError,
   V1_ENDPOINTS,
   getAskHealth,
   getV1Brief,
@@ -9,7 +10,9 @@ import {
   getV1ReaderDigest,
   getV1ReaderEntries,
   getV1ReaderJournal,
+  getV1SearchIndexTreeDiscover,
   getV1SystemHandshake,
+  parseApiResponse,
   postMultipart,
   postV1JournalsConfirm,
   postV1JournalsDelete,
@@ -17,8 +20,10 @@ import {
   postV1JournalsRestore,
   postV1ReaderBatchGet,
   postV1ReaderDigestLink,
+  postV1SearchIndexTreeNavigate,
   postV1SearchQuery,
   putV1Journals,
+  readSseEvents,
   type BriefData,
   type BriefHeatmapData,
   type DigestLinkRequest,
@@ -38,12 +43,16 @@ import {
   parseJournalRouteLocator,
   toJournalRouteId,
   toJournalStoreSubpath,
-  type DeletedEntryItem,
   type NormalizedBriefView,
   type NormalizedMediaInspect,
 } from '@/lib/v1-contract';
+import type {
+  DeletedEntriesResponse,
+  DeletedEntryItem,
+  JournalDetail,
+  JournalSummary,
+} from './domain-types';
 import {
-  APIResponseSchema,
   DashboardResponseSchema,
   EntityExpansionSchema,
   HealthCheckSchema,
@@ -69,29 +78,11 @@ import {
 } from '@/lib/schemas';
 import { toStructuredError, type StructuredError } from '@/lib/error-messages';
 
+export type * from './domain-types';
+
 const API_BASE_URL = '/api';
 
-export interface APIError {
-  message: string;
-  code: string;
-  status: number;
-}
-
-export class APIClientError extends Error {
-  code: string;
-  status: number;
-  details?: Record<string, unknown>;
-
-  constructor(message: string, code: string, status: number, details?: Record<string, unknown>) {
-    super(message);
-    this.name = 'APIClientError';
-    this.code = code;
-    this.status = status;
-    this.details = details;
-  }
-}
-
-/** Parse data with a Zod schema, mapping validation errors to friendly APIClientError. */
+/** Parse data with a Zod schema, mapping validation errors to friendly ApiClientError. */
 function parseData<T>(schema: z.ZodType<T>, data: unknown): T {
   try {
     return schema.parse(data);
@@ -101,145 +92,41 @@ function parseData<T>(schema: z.ZodType<T>, data: unknown): T {
       if (import.meta.env.DEV) {
         console.error('Schema validation failed:', issues);
       }
-      throw new APIClientError(
+      throw new ApiClientError(
         '遇到了一点小插曲，请稍后再试',
-        'SCHEMA_ERROR',
         500,
+        'SCHEMA_ERROR',
       );
     }
     throw err;
   }
 }
 
-function parseSseFrame<T>(frame: string, schema: z.ZodType<T>): T | null {
-  if (!frame.trim()) return null;
+/** Reject a failed SSE handshake, keeping the backend's JSON error envelope. */
+async function rejectFailedStream(response: Response): Promise<never> {
+  await parseApiResponse<never>(response);
+  throw new ApiClientError(
+    `HTTP ${response.status}: ${response.statusText}`,
+    response.status,
+    'HTTP_ERROR',
+    undefined,
+    'transport',
+  );
+}
 
-  const lines = frame.split('\n');
-  let eventType = 'message';
-  const dataLines: string[] = [];
-  for (const line of lines) {
-    if (line.startsWith('event: ')) {
-      eventType = line.slice(7);
-    } else if (line.startsWith('event:')) {
-      eventType = line.slice(6);
-    } else if (line.startsWith('data: ')) {
-      dataLines.push(line.slice(6));
-    } else if (line.startsWith('data:')) {
-      dataLines.push(line.slice(5));
-    }
-  }
-  if (dataLines.length === 0) return null;
-
-  let parsedData: unknown;
-  try {
-    parsedData = JSON.parse(dataLines.join('\n'));
-  } catch {
-    throw new APIClientError(
-      'Host Agent returned a malformed stream event.',
-      'HOST_AGENT_MALFORMED_EVENT',
-      200,
-    );
-  }
-  return parseData(schema, {
-    type: eventType,
-    data: parsedData,
+/** Yield schema-validated events from one of the backend's strict-JSON SSE streams. */
+async function* readValidatedSseEvents<T>(
+  response: Response,
+  schema: z.ZodType<T>,
+): AsyncGenerator<T> {
+  if (!response.ok) await rejectFailedStream(response);
+  const events = readSseEvents(response, {
+    strictJson: true,
+    malformedErrorCode: 'HOST_AGENT_MALFORMED_EVENT',
   });
-}
-
-async function* parseSseStream<T>(response: Response, schema: z.ZodType<T>): AsyncGenerator<T> {
-  if (!response.body) return;
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  const drainFrames = (flush = false): string[] => {
-    buffer = buffer.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    const parts = buffer.split('\n\n');
-    if (flush) {
-      buffer = '';
-      return parts;
-    }
-    buffer = parts.pop() ?? '';
-    return parts;
-  };
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      for (const frame of drainFrames()) {
-        const event = parseSseFrame(frame, schema);
-        if (event) yield event;
-      }
-    }
-
-    buffer += decoder.decode();
-    for (const frame of drainFrames(true)) {
-      const event = parseSseFrame(frame, schema);
-      if (event) yield event;
-    }
-  } finally {
-    try {
-      await reader.cancel();
-    } catch {
-      // The fetch body may already be closed by an abort or normal EOF.
-    }
-    reader.releaseLock?.();
+  for await (const event of events) {
+    yield parseData(schema, event);
   }
-}
-
-/** Unwrap the backend envelope, validating shape and throwing on errors. */
-async function unwrap(response: Response): Promise<unknown> {
-  if (!response.ok) {
-    // A response with a status code means the network worked and the server
-    // replied with an error. Recover the structured error envelope so the
-    // real backend code/message survives instead of being mislabeled as a
-    // network failure. (Genuine network failures reject `fetch` and never
-    // reach here.)
-    const errorBody = await response.json().catch(() => null);
-    const parsedError = errorBody ? APIResponseSchema.safeParse(errorBody) : null;
-    if (parsedError?.success && parsedError.data.error) {
-      throw new APIClientError(
-        parsedError.data.error.message ?? 'Unknown error',
-        parsedError.data.error.code ?? 'UNKNOWN_ERROR',
-        response.status,
-        parsedError.data.error.details as Record<string, unknown> | undefined,
-      );
-    }
-    throw new APIClientError(
-      `HTTP ${response.status}: ${response.statusText}`,
-      'SERVER_ERROR',
-      response.status,
-    );
-  }
-
-  const body = await response.json();
-  const parsed = APIResponseSchema.safeParse(body);
-  if (!parsed.success) {
-    if (import.meta.env.DEV) {
-      console.error('Malformed API response envelope:', parsed.error.issues);
-    }
-    throw new APIClientError(
-      '遇到了一点小插曲，请稍后再试',
-      'MALFORMED_RESPONSE',
-      response.status,
-    );
-  }
-
-  const envelope = parsed.data;
-
-  if (!envelope.ok || envelope.error) {
-    throw new APIClientError(
-      envelope.error?.message ?? 'Unknown error',
-      envelope.error?.code ?? 'UNKNOWN_ERROR',
-      response.status,
-      envelope.error?.details as Record<string, unknown> | undefined,
-    );
-  }
-
-  return envelope.data;
 }
 
 export const apiClient = {
@@ -252,7 +139,7 @@ export const apiClient = {
       },
       ...options,
     });
-    return unwrap(response);
+    return parseApiResponse<unknown>(response);
   },
 
   async post(path: string, body: unknown, options?: RequestInit): Promise<unknown> {
@@ -266,7 +153,7 @@ export const apiClient = {
       body: JSON.stringify(body),
       ...options,
     });
-    return unwrap(response);
+    return parseApiResponse<unknown>(response);
   },
 
   async put(path: string, body: unknown, options?: RequestInit): Promise<unknown> {
@@ -280,7 +167,7 @@ export const apiClient = {
       body: JSON.stringify(body),
       ...options,
     });
-    return unwrap(response);
+    return parseApiResponse<unknown>(response);
   },
 
   async delete(path: string, options?: RequestInit): Promise<unknown> {
@@ -292,7 +179,7 @@ export const apiClient = {
       },
       ...options,
     });
-    return unwrap(response);
+    return parseApiResponse<unknown>(response);
   },
 };
 
@@ -424,19 +311,29 @@ export const journalAPI = {
 
     const raw = await postMultipart<Record<string, unknown>>(V1_ENDPOINTS.postV1Journals.path, formData);
     const parsed = parseData(CreateJournalResponseSchema, raw);
+    const rawId = typeof raw.id === 'string'
+      ? raw.id
+      : typeof raw.id === 'number'
+        ? String(raw.id)
+        : undefined;
     const normalizedId = toJournalRouteId({
       rel_path: typeof raw.rel_path === 'string' ? raw.rel_path : undefined,
-      id: typeof raw.id === 'string' ? raw.id : parsed.id,
+      id: rawId,
     });
+    const normalizedConfirmation =
+      raw.confirmation && typeof raw.confirmation === 'object' && !Array.isArray(raw.confirmation)
+        ? (raw.confirmation as CreateJournalResponse['confirmation'])
+        : undefined;
     return {
       ...parsed,
-      id: normalizedId || parsed.id,
+      id: normalizedId || rawId,
       relPath: typeof raw.rel_path === 'string' ? raw.rel_path : undefined,
-      journalPath: typeof raw.journal_path === 'string' ? raw.journal_path : parsed.journalPath,
+      journalPath: typeof raw.journal_path === 'string' ? raw.journal_path : (parsed.journalPath ?? undefined),
       needsConfirmation:
         typeof raw.needs_confirmation === 'boolean'
           ? raw.needs_confirmation
-          : parsed.needsConfirmation,
+          : (parsed.needsConfirmation ?? undefined),
+      confirmation: normalizedConfirmation,
       confirmationMessage:
         typeof raw.confirmation_message === 'string' ? raw.confirmation_message : undefined,
       relatedCandidates: Array.isArray(raw.related_candidates)
@@ -664,88 +561,6 @@ export const dashboardAPI = {
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
-export type EntryKind = 'journal' | 'fragment' | 'digest';
-
-export interface LinkedEntryRef {
-  id: string;
-  relPath?: string;
-  title: string;
-  date?: string;
-  entryKind?: EntryKind;
-}
-
-export type BacklinksStatus = 'resolved' | 'empty' | 'unindexed';
-
-export interface JournalSummary {
-  id: string;
-  relPath?: string;
-  title: string;
-  date: string;
-  abstract: string | null;
-  /** Display excerpt — derived from abstract or title */
-  excerpt?: string;
-  topics: string[];
-  moods: string[];
-  people: string[];
-  tags: string[];
-  location: string | null;
-  project: string | null;
-  entryKind?: EntryKind;
-  attachmentCount?: number;
-  matchLevel?: string;
-  confidence?: string | number;
-  matchedWordings?: string[];
-  matchedIn?: string[];
-}
-
-export interface JournalDetail {
-  id: string;
-  entryId?: string;
-  relPath?: string;
-  title: string;
-  date: string;
-  content: string;
-  abstract: string | null;
-  topics: string[];
-  moods: string[];
-  people: string[];
-  tags?: string[];
-  location: string | null;
-  weather: string | null;
-  project: string | null;
-  links: string[];
-  wordCount: number;
-  attachments: JournalAttachment[];
-  entryKind?: EntryKind;
-  backlinkedBy?: LinkedEntryRef[];
-  backlinksStatus?: BacklinksStatus;
-  sourceFragments?: LinkedEntryRef[];
-  relatedEntries?: string[];
-  /** Titles/dates for `relatedEntries`, resolved by the backend. */
-  relatedEntryRefs?: LinkedEntryRef[];
-  /** Subset of `relatedEntries` that currently live in recoverable deleted storage. */
-  deletedRelatedEntries?: string[];
-  digestRevision?: number;
-  digestFileSha256?: string;
-}
-
-export type DeletedJournalSummary = DeletedEntryItem;
-
-export interface DeletedEntriesResponse {
-  items: DeletedJournalSummary[];
-  totalMatches: number;
-  totalFound: number;
-  hasMore: boolean;
-  sort: string;
-}
-
-export interface JournalAttachment {
-  relPath: string;
-  filename: string;
-  contentType: string;
-  sizeBytes: number | null;
-}
-
 export interface CreateJournalRequest {
   title: string;
   content: string;
@@ -763,29 +578,41 @@ export interface CreateJournalRequest {
 }
 
 export const CreateJournalResponseSchema = z.object({
-  id: z.string().optional(),
-  raw: z.string().optional(),
-  journalPath: z.string().optional(),
-  relPath: z.string().optional(),
-  needsConfirmation: z.boolean().optional(),
-  confirmationMessage: z.string().optional(),
-  relatedCandidates: z.array(z.any()).optional(),
-  attachmentsFailedCount: z.number().optional(),
-  locationAutoFilled: z.boolean().optional(),
-  weatherAutoFilled: z.boolean().optional(),
-  writeOutcome: z.string().optional(),
-  indexStatus: z.string().optional(),
-  confirmation: z
-    .object({
-      message: z.string().optional(),
-      choices: z.array(z.string()).optional(),
-    })
-    .passthrough()
-    .optional(),
+  id: z.union([z.string(), z.number()]).nullable().optional(),
+  raw: z.string().nullable().optional(),
+  journalPath: z.string().nullable().optional(),
+  relPath: z.string().nullable().optional(),
+  needsConfirmation: z.boolean().nullable().optional(),
+  confirmationMessage: z.string().nullable().optional(),
+  relatedCandidates: z.array(z.any()).nullable().optional(),
+  attachmentsFailedCount: z.number().nullable().optional(),
+  locationAutoFilled: z.boolean().nullable().optional(),
+  weatherAutoFilled: z.boolean().nullable().optional(),
+  writeOutcome: z.string().nullable().optional(),
+  indexStatus: z.string().nullable().optional(),
+  confirmation: z.unknown().optional(),
 }).passthrough();
 
-export type CreateJournalResponse = z.infer<typeof CreateJournalResponseSchema> & {
+export type CreateJournalResponse = Omit<
+  z.infer<typeof CreateJournalResponseSchema>,
+  'id' | 'journalPath' | 'relPath' | 'needsConfirmation' | 'confirmationMessage' | 'relatedCandidates' | 'attachmentsFailedCount' | 'locationAutoFilled' | 'weatherAutoFilled' | 'writeOutcome' | 'indexStatus' | 'confirmation'
+> & {
+  id?: string;
+  journalPath?: string;
+  relPath?: string;
+  needsConfirmation?: boolean;
+  confirmationMessage?: string;
   relatedCandidates?: RelatedCandidate[];
+  attachmentsFailedCount?: number;
+  locationAutoFilled?: boolean;
+  weatherAutoFilled?: boolean;
+  writeOutcome?: string;
+  indexStatus?: string;
+  confirmation?: {
+    message?: string;
+    choices?: string[];
+    [key: string]: unknown;
+  };
 };
 
 export interface UpdateJournalRequest {
@@ -926,9 +753,6 @@ export interface IndexTreeNavigateFilter {
 }
 export interface IndexTreeNavigateParams extends IndexTreeRangeParams {
   filters?: IndexTreeNavigateFilter[];
-  entityNeighbors?: string[];
-  entityRelations?: string[];
-  entityMaxHops?: number;
 }
 export type IndexTreeDiscoverResponse = z.infer<typeof IndexTreeDiscoverResponseSchema>;
 export type IndexTreeNavigateResponse = z.infer<typeof IndexTreeNavigateResponseSchema>;
@@ -1032,6 +856,12 @@ export const indexDiagnosticsAPI = {
   },
 };
 
+/** v1 rejects empty date strings, so an unset bound is left out altogether. */
+function toIndexTreeV1Range({ dateFrom, dateTo }: IndexTreeRangeParams) {
+  return { date_from: dateFrom || undefined, date_to: dateTo || undefined };
+}
+
+/** Query string of the diagnostic-only ensure route (`from` / `to`). */
 function buildIndexTreeRangeQuery(params: IndexTreeRangeParams = {}): URLSearchParams {
   const query = new URLSearchParams();
   if (params.dateFrom) query.set('from', params.dateFrom);
@@ -1042,16 +872,19 @@ function buildIndexTreeRangeQuery(params: IndexTreeRangeParams = {}): URLSearchP
 export const indexTreeAPI = {
   /** Fetch canonical facet menus; host/user selects values, CLI executes only. */
   discover: async (params: IndexTreeDiscoverParams = {}): Promise<IndexTreeDiscoverResponse> => {
-    const query = buildIndexTreeRangeQuery(params);
-    params.facets?.forEach((facet) => query.append('facet', facet));
-    const suffix = query.toString() ? `?${query.toString()}` : '';
-    const raw = await apiClient.get(`/index-tree/discover${suffix}`);
+    const raw = await getV1SearchIndexTreeDiscover({
+      ...toIndexTreeV1Range(params),
+      facet: params.facets,
+    });
     return parseData(IndexTreeDiscoverResponseSchema, raw);
   },
 
   /** Navigate deterministic evidence pointers from explicit selected values. */
   navigate: async (params: IndexTreeNavigateParams): Promise<IndexTreeNavigateResponse> => {
-    const raw = await apiClient.post('/index-tree/navigate', params);
+    const raw = await postV1SearchIndexTreeNavigate({
+      ...toIndexTreeV1Range(params),
+      filters: params.filters,
+    });
     return parseData(IndexTreeNavigateResponseSchema, raw);
   },
 
@@ -1141,18 +974,10 @@ export const hostAgentAPI = {
       signal: options?.signal,
     });
 
-    if (!response.ok || !response.body) {
-      throw new APIClientError(
-        `HTTP ${response.status}: ${response.statusText}`,
-        'SERVER_ERROR',
-        response.status,
-      );
-    }
-
-    for await (const event of parseSseStream(response, HostAgentStreamEventSchema)) {
+    for await (const event of readValidatedSseEvents(response, HostAgentStreamEventSchema)) {
       if (event.type === 'error') {
         const errorData = event.data as
-          | { code?: string; message?: string }
+          | { code?: string; message?: string; source?: 'transport' | 'host-agent' | 'api' }
           | { error?: { code?: string; message?: string } };
         const code =
           ('error' in errorData && errorData.error?.code)
@@ -1162,7 +987,9 @@ export const hostAgentAPI = {
           ('error' in errorData && errorData.error?.message)
           || ('message' in errorData && errorData.message)
           || 'Host agent error';
-        throw new APIClientError(String(message), String(code), 200);
+        const source =
+          'source' in errorData && errorData.source ? errorData.source : 'host-agent';
+        throw new ApiClientError(String(message), 200, String(code), undefined, source);
       }
 
       yield event;
@@ -1193,21 +1020,15 @@ export const publicLinkAPI = {
       signal: options?.signal,
     });
 
-    if (!response.ok || !response.body) {
-      throw new APIClientError(
-        `HTTP ${response.status}: ${response.statusText}`,
-        'SERVER_ERROR',
-        response.status,
-      );
-    }
-
-    for await (const event of parseSseStream(response, PublicLinkEventSchema)) {
-      yield event;
-    }
+    yield* readValidatedSseEvents(response, PublicLinkEventSchema);
   },
 
-  stop: async (): Promise<PublicLinkStatus> => {
-    const raw = await apiClient.post('/public-link/stop', {});
+  /** Stop the tunnel; with `jobId` the backend only stops that exact start job. */
+  stop: async (options?: { jobId?: string | null }): Promise<PublicLinkStatus> => {
+    const raw = await apiClient.post(
+      '/public-link/stop',
+      options?.jobId ? { jobId: options.jobId } : {},
+    );
     return parseData(PublicLinkStatusSchema, raw);
   },
 
@@ -1222,7 +1043,7 @@ export const publicLinkAPI = {
       credentials: 'include',
       body: JSON.stringify({ code: req.code }),
     });
-    const raw = await unwrap(response);
+    const raw = await parseApiResponse<unknown>(response);
     return parseData(z.object({ redirectTo: z.string() }), raw);
   },
 };
@@ -1245,7 +1066,7 @@ export interface MaintenanceRepairApplyRequest {
  * Parse a maintenance payload. A recognizable CLI failure envelope that does
  * not match the success schema — e.g. the adapter fallback
  * `{success: false, error: "maintenance-repair-dry-run-unavailable"}` — is
- * surfaced as a structured APIClientError carrying the CLI code instead of an
+ * surfaced as a structured ApiClientError carrying the CLI code instead of an
  * opaque SCHEMA_ERROR.
  */
 function parseMaintenanceData<T>(schema: z.ZodType<T>, raw: unknown, fallbackCode: string): T {
@@ -1260,7 +1081,7 @@ function parseMaintenanceData<T>(schema: z.ZodType<T>, raw: unknown, fallbackCod
         ? (toStructuredError(record.error, fallbackCode) ?? { code: fallbackCode, message: '' })
         : toStructuredError(record.error, fallbackCode);
     if (failure) {
-      throw new APIClientError(failure.message, failure.code, 200, record);
+      throw new ApiClientError(failure.message, 200, failure.code, record);
     }
   }
   return parseData(schema, raw);
@@ -1268,23 +1089,23 @@ function parseMaintenanceData<T>(schema: z.ZodType<T>, raw: unknown, fallbackCod
 
 /**
  * Turn a parsed maintenance payload that carries a failure envelope into an
- * APIClientError with the structured code. Shared by every maintenance read
+ * ApiClientError with the structured code. Shared by every maintenance read
  * that must fail closed on `success === false` or a non-null `error`.
  */
 function maintenanceFailureError(
   data: { success?: boolean; error?: unknown },
   fallbackCode: string,
-): APIClientError {
+): ApiClientError {
   const failure =
     toStructuredError(data.error, fallbackCode) ?? { code: fallbackCode, message: '' };
-  return new APIClientError(failure.message, failure.code, 200, data as Record<string, unknown>);
+  return new ApiClientError(failure.message, 200, failure.code, data as Record<string, unknown>);
 }
 
 export const maintenanceAPI = {
   /**
    * Fetch CLI maintenance audit diagnostics via GET /api/maintenance/audit.
    * Fails closed: a payload with `success === false` or any non-null `error`
-   * rejects with an APIClientError carrying the structured code, so every
+   * rejects with an ApiClientError carrying the structured code, so every
    * consumer (health page, index diagnostics, post-check) sees an error
    * instead of "no issues".
    */
@@ -1313,7 +1134,7 @@ export const maintenanceAPI = {
   /**
    * Execute confirmed CLI maintenance repair via POST /api/maintenance/repair/apply.
    * Authorization is the single-use dry-run proof; a backend or CLI rejection
-   * rejects with an APIClientError (code + message) — never a success payload.
+   * rejects with an ApiClientError (code + message) — never a success payload.
    */
   repairApply: async (req: MaintenanceRepairApplyRequest): Promise<MaintenanceRepairResponse> => {
     const raw = await apiClient.post('/maintenance/repair/apply', {

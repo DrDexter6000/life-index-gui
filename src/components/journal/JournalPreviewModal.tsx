@@ -131,15 +131,13 @@ export function JournalPreviewModal({
           <div className="min-w-0">
             {displayDate && (
               <p
-                className="mb-1 text-xs uppercase tracking-widest text-[var(--color-gold)]"
-                style={{ fontFamily: 'var(--font-order)' }}
+                className="mb-1 text-xs uppercase tracking-widest text-[var(--color-gold)] font-order"
               >
                 {displayDate}
               </p>
             )}
             <h3
-              className="truncate text-lg font-normal text-[var(--color-primary)]"
-              style={{ fontFamily: 'var(--font-divine)' }}
+              className="truncate text-lg font-normal text-[var(--color-primary)] font-divine"
             >
               {displayTitle}
             </h3>
@@ -153,8 +151,7 @@ export function JournalPreviewModal({
             type="button"
             onClick={onClose}
             aria-label={t('hostAgentMediaClose')}
-            className="shrink-0 cursor-pointer rounded-full border border-white/[0.12] px-3 py-1.5 text-xs text-[var(--color-muted)] transition-colors hover:border-white/[0.25] hover:text-[var(--color-primary)]"
-            style={{ fontFamily: 'var(--font-control)' }}
+            className="shrink-0 cursor-pointer rounded-full border border-white/[0.12] px-3 py-1.5 text-xs text-[var(--color-muted)] transition-colors hover:border-white/[0.25] hover:text-[var(--color-primary)] font-control"
           >
             {t('hostAgentMediaClose')}
           </button>
@@ -181,8 +178,7 @@ export function JournalPreviewModal({
                   {entry.topics.map((topic) => (
                     <span
                       key={topic}
-                      className="rounded-full border border-white/[0.08] px-2 py-0.5 text-[var(--color-cyan)]"
-                      style={{ fontFamily: 'var(--font-order)' }}
+                      className="rounded-full border border-white/[0.08] px-2 py-0.5 text-[var(--color-cyan)] font-order"
                     >
                       #{topic}
                     </span>
@@ -196,7 +192,7 @@ export function JournalPreviewModal({
 
         {onToggleSelect && (
           <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-white/[0.08] px-6 py-3.5">
-            <span className="truncate text-xs text-[var(--color-muted)]" style={{ fontFamily: 'var(--font-order)' }}>
+            <span className="truncate text-xs text-[var(--color-muted)] font-order">
               {cleanRelPath}
             </span>
             <button
@@ -207,8 +203,7 @@ export function JournalPreviewModal({
                 selected
                   ? 'border-[var(--color-gold)]/55 bg-[var(--color-gold-10)] text-[var(--color-gold)]'
                   : 'border-white/[0.15] text-[var(--color-primary)] hover:border-[var(--color-gold)]/45 hover:text-[var(--color-gold)]'
-              }`}
-              style={{ fontFamily: 'var(--font-control)' }}
+              } font-control`}
             >
               {selected ? t('reviewPreviewSelected') : t('reviewPreviewSelect')}
             </button>

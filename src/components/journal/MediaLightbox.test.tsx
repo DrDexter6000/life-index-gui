@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { StrictMode, useState } from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mediaAPI } from '@/lib/api-client';
 import type { NormalizedMediaInspect } from '@/lib/v1-contract';
@@ -58,16 +58,47 @@ describe('Back', () => {
     const first = render(<LightboxHarness onClose={onClose} />);
     expect(window.history.length).toBe(before + 1);
     act(() => window.history.back());
-    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId('host-agent-media-lightbox')).not.toBeInTheDocument();
     first.unmount();
 
     render(<LightboxHarness onClose={onClose} />);
     expect(window.history.state.photoOpen).toBe(true);
     fireEvent.click(screen.getByLabelText('Close'));
-    await vi.waitFor(() => expect(window.history.state?.photoOpen).toBeUndefined());
+    await waitFor(() => expect(window.history.state?.photoOpen).toBeUndefined());
     expect(onClose).toHaveBeenCalledTimes(2);
   });
+
+  it.each(['Back', 'the close button'])(
+    'stays open under StrictMode and then closes by %s with a single history step',
+    async (way) => {
+      const push = vi.spyOn(window.history, 'pushState');
+      const back = vi.spyOn(window.history, 'back');
+      const onClose = vi.fn();
+      render(
+        <StrictMode>
+          <LightboxHarness onClose={onClose} />
+        </StrictMode>,
+      );
+      // Long enough for a traversal started by the replayed cleanup to land.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+      expect(back).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByTestId('host-agent-media-lightbox')).toBeInTheDocument();
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(window.history.state.photoOpen).toBe(true);
+
+      if (way === 'Back') act(() => window.history.back());
+      else fireEvent.click(screen.getByLabelText('Close'));
+
+      await waitFor(() => expect(window.history.state?.photoOpen).toBeUndefined());
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+      // The step is given back exactly once, whoever asked.
+      expect(back).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('host-agent-media-lightbox')).not.toBeInTheDocument();
+    },
+  );
 });
 
 function LightboxHarness({ onClose }: { onClose: () => void }) {
@@ -360,9 +391,23 @@ describe('MediaLightbox', () => {
       />,
     );
 
-    const frame = screen.getByTestId('host-agent-media-lightbox-frame');
-    fireEvent.touchStart(frame, { touches: [{ clientX: 280, clientY: 200 }] });
-    fireEvent.touchEnd(frame, { changedTouches: [{ clientX: 180, clientY: 205 }] });
+    const viewport = screen.getByTestId('media-lightbox-picture-area');
+    const photo = screen.getByTestId('media-lightbox-photo');
+    // A real gesture lands on the photo and bubbles to the viewport handler.
+    fireEvent.touchStart(photo, { touches: [{ clientX: 280, clientY: 200 }] });
+    fireEvent.touchEnd(photo, { changedTouches: [{ clientX: 180, clientY: 205 }] });
+    expect(onSelect).toHaveBeenCalledWith(gallery[1]);
+
+    onSelect.mockClear();
+    fireEvent.touchStart(viewport, { touches: [{ clientX: 280, clientY: 200 }] });
+    fireEvent.touchEnd(viewport, { changedTouches: [{ clientX: 180, clientY: 205 }] });
+    expect(onSelect).toHaveBeenCalledWith(gallery[1]);
+
+    // Swiping from the transparent right-edge nav hit zone overlapping the photo edge also turns the page.
+    onSelect.mockClear();
+    const nextZone = screen.getByTestId('media-lightbox-next');
+    fireEvent.touchStart(nextZone, { touches: [{ clientX: 380, clientY: 200 }] });
+    fireEvent.touchEnd(nextZone, { changedTouches: [{ clientX: 260, clientY: 205 }] });
     expect(onSelect).toHaveBeenCalledWith(gallery[1]);
   });
 
@@ -402,12 +447,14 @@ describe('MediaLightbox', () => {
 
   it('lays the photo info over the stage bottom: no height of its own, off the filmstrip and actions, and it never closes the photo', async () => {
     const onClose = vi.fn();
+    const onSelect = vi.fn();
     vi.spyOn(mediaAPI, 'inspect').mockResolvedValue(inspected(4000, 3000));
     render(
-      <MediaLightbox attachment={gallery[0]} attachments={gallery} onSelect={vi.fn()} onClose={onClose} />,
+      <MediaLightbox attachment={gallery[0]} attachments={gallery} onSelect={onSelect} onClose={onClose} />,
     );
 
     const frame = screen.getByTestId('host-agent-media-lightbox-frame');
+    const pictureArea = screen.getByTestId('media-lightbox-picture-area');
     const column = frame.parentElement as HTMLElement;
     const rowsBefore = Array.from(column.children);
     const frameClassBefore = frame.className;
@@ -418,6 +465,11 @@ describe('MediaLightbox', () => {
 
     // Inside the stage, pinned to its bottom edge, on a dark gradient that fades upward.
     expect(panel.parentElement).toBe(frame);
+    // The EXIF overlay is a sibling of the picture viewport (so wheel zoom never
+    // reaches it) and stops its own touch propagation (so scrolling it never swipes).
+    expect(panel.parentElement).toBe(pictureArea.parentElement);
+    expect(pictureArea).not.toContainElement(panel);
+    expect(panel).not.toContainElement(pictureArea);
     expect(panel).toHaveClass('absolute', 'inset-x-0', 'bottom-0', 'z-30');
     expect(panel).toHaveClass('bg-gradient-to-t', 'from-black/86', 'via-black/62', 'via-68%', 'to-transparent');
 
@@ -440,10 +492,18 @@ describe('MediaLightbox', () => {
     expect(screen.getByTestId('media-exif-panel')).toBeInTheDocument();
 
     // Scrolling the wheel inside the EXIF overlay must not hijack into photo zoom.
+    const readout = screen.getByTestId('media-lightbox-zoom-readout');
+    expect(readout).toHaveTextContent('100%');
     const wheelEvent = new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true });
     panel.dispatchEvent(wheelEvent);
     expect(wheelEvent.defaultPrevented).toBe(false);
+    expect(readout).toHaveTextContent('100%');
     expect(screen.getByTestId('media-lightbox-photo').style.transform).toBe('');
+
+    // Swiping across the EXIF overlay is scrolling, never photo navigation.
+    fireEvent.touchStart(panel, { touches: [{ clientX: 280, clientY: 200 }] });
+    fireEvent.touchEnd(panel, { changedTouches: [{ clientX: 180, clientY: 205 }] });
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it('shrinks nav hit zones for videos so native controls stay unobstructed', () => {
@@ -467,6 +527,21 @@ describe('MediaLightbox', () => {
 
     expect(screen.getByTestId('media-lightbox-prev')).toHaveClass('media-viewer-glyph--video');
     expect(screen.getByTestId('media-lightbox-next')).toHaveClass('media-viewer-glyph--video');
+  });
+
+  it('leaves wheel events to the video controls on video attachments', () => {
+    const clip: MediaLightboxAttachment = {
+      ...imageAttachment,
+      relPath: 'attachments/2026/05/clip.mp4',
+      filename: 'clip.mp4',
+      contentType: 'video/mp4',
+      kind: 'video',
+    };
+    render(<MediaLightbox attachment={clip} onClose={vi.fn()} />);
+
+    const wheelEvent = new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true });
+    screen.getByTestId('host-agent-media-lightbox-video').dispatchEvent(wheelEvent);
+    expect(wheelEvent.defaultPrevented).toBe(false);
   });
 
   it('moves focus into the lightbox, loops Tab inside it, and returns focus on close', () => {
@@ -604,7 +679,7 @@ describe('MediaLightbox', () => {
     const photo = () => screen.getByTestId('media-lightbox-photo');
     const readout = () => screen.getByTestId('media-lightbox-zoom-readout');
     const zoomIn = () => fireEvent.click(screen.getByTestId('media-lightbox-zoom-in'));
-    const wheel = (deltaY: number) => fireEvent.wheel(screen.getByTestId('host-agent-media-lightbox-frame'), { deltaY });
+    const wheel = (deltaY: number) => fireEvent.wheel(screen.getByTestId('media-lightbox-picture-area'), { deltaY });
     const drag = (dx: number, dy: number) => {
       fireEvent.pointerDown(photo(), { pointerId: 1, button: 0, clientX: 100, clientY: 100 });
       fireEvent.pointerMove(photo(), { pointerId: 1, clientX: 100 + dx, clientY: 100 + dy });
@@ -654,6 +729,12 @@ describe('MediaLightbox', () => {
       expect(readout()).toHaveTextContent('100%');
     });
 
+    it('zooms when the wheel lands on the photo inside the picture viewport', () => {
+      render(<LightboxHarness onClose={vi.fn()} />);
+      expect(fireEvent.wheel(photo(), { deltaY: -100 })).toBe(false); // bubbles to viewport, default prevented
+      expect(readout()).toHaveTextContent('125%');
+    });
+
     it('toggles between 100% and 200% on double click', () => {
       render(<LightboxHarness onClose={vi.fn()} />);
       const image = screen.getByTestId('host-agent-media-lightbox-image');
@@ -699,9 +780,9 @@ describe('MediaLightbox', () => {
       render(<GalleryHarness />);
       fireEvent.click(screen.getByRole('button', { name: 'Open photo 1' }));
       zoomIn();
-      const frame = screen.getByTestId('host-agent-media-lightbox-frame');
-      fireEvent.touchStart(frame, { touches: [{ clientX: 280, clientY: 200 }] });
-      fireEvent.touchEnd(frame, { changedTouches: [{ clientX: 100, clientY: 200 }] });
+      const viewport = screen.getByTestId('media-lightbox-picture-area');
+      fireEvent.touchStart(viewport, { touches: [{ clientX: 280, clientY: 200 }] });
+      fireEvent.touchEnd(viewport, { changedTouches: [{ clientX: 100, clientY: 200 }] });
       expect(screen.getByRole('dialog', { name: 'photo-1.jpg' })).toBeInTheDocument();
     });
 
@@ -718,6 +799,40 @@ describe('MediaLightbox', () => {
       expect(photo()).toHaveClass('cursor-grabbing');
       fireEvent.lostPointerCapture(photo(), { pointerId: 1 });
       expect(photo()).toHaveClass('cursor-grab');
+    });
+
+    it('zooms and stops Ctrl+wheel over the side arrow zones without affecting EXIF', () => {
+      render(<GalleryHarness />);
+      fireEvent.click(screen.getByRole('button', { name: 'Open photo 1' }));
+
+      const nextZone = screen.getByTestId('media-lightbox-next');
+      const prevZone = screen.getByTestId('media-lightbox-prev');
+      const wheelNext = new WheelEvent('wheel', { deltaY: -120, ctrlKey: true, bubbles: true, cancelable: true });
+      fireEvent(nextZone, wheelNext);
+      expect(wheelNext.defaultPrevented).toBe(true);
+      expect(readout()).toHaveTextContent('125%');
+
+      // Disabled prev arrow strip still zooms and blocks browser page zoom.
+      const wheelPrev = new WheelEvent('wheel', { deltaY: -120, ctrlKey: true, bubbles: true, cancelable: true });
+      fireEvent(prevZone, wheelPrev);
+      expect(wheelPrev.defaultPrevented).toBe(true);
+      expect(readout()).toHaveTextContent('150%');
+    });
+
+    it('ignores mismatched touch identifiers and clears state on touchCancel', () => {
+      render(<GalleryHarness />);
+      fireEvent.click(screen.getByRole('button', { name: 'Open photo 1' }));
+
+      const viewport = screen.getByTestId('media-lightbox-picture-area');
+      fireEvent.touchStart(viewport, { touches: [{ identifier: 1, clientX: 280, clientY: 200 }] });
+      // A different finger ending must not use finger 1's stale start coordinate.
+      fireEvent.touchEnd(viewport, { changedTouches: [{ identifier: 2, clientX: 80, clientY: 200 }] });
+      expect(screen.getByRole('dialog', { name: 'photo-1.jpg' })).toBeInTheDocument();
+
+      fireEvent.touchStart(viewport, { touches: [{ identifier: 3, clientX: 280, clientY: 200 }] });
+      fireEvent.touchCancel(viewport);
+      fireEvent.touchEnd(viewport, { changedTouches: [{ identifier: 3, clientX: 80, clientY: 200 }] });
+      expect(screen.getByRole('dialog', { name: 'photo-1.jpg' })).toBeInTheDocument();
     });
   });
 });

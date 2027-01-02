@@ -1194,3 +1194,168 @@ def test_reader_deleted_tolerates_null_counts_and_scrubs_nested_and_error_host_p
         "deleted": True,
         "rel_path": "Journals/2026/12/life-index_2026-12-24_001.md",
     }
+
+
+def test_digest_link_redacts_by_field_meaning_over_http():
+    """Through the real route: locator fields are redacted, user prose is not."""
+    stub = _stub()
+    payload = _digest_link_payload()
+    prose = {"title": "/opt/tools 整理", "location": "/srv/www", "tags": ["/api/v1/health"]}
+    payload.update(prose)
+    payload["added"] = [r"D:\SecretUser\Life-Index\Journals\2026\04\a.md"]
+    payload["side_effects"] = [{"detail": "failed at /Users/alice/private/temp.txt"}]
+    stub.queue_write(payload)
+
+    response = client.post(
+        "/api/v1/reader/digest/link",
+        json={"date": "2026-04-01", "add": ["Journals/2026/04/a.md"]},
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert {key: data[key] for key in prose} == prose
+    assert data["added"] == ["Journals/2026/04/a.md"]
+    assert data["side_effects"] == [{"detail": "failed at <redacted-path>"}]
+    assert "SecretUser" not in response.text
+    assert "/Users/alice" not in response.text
+
+
+def test_journal_batch_entries_and_digest_scan_redact_host_paths_over_http():
+    """All reader surfaces redact host paths while keeping archive attachment locators and prose."""
+    legacy_entry = _entry("2026-04-01", "Original")
+    legacy_entry["path"] = r"D:\SecretHost\Life-Index\Journals\2026\04\life-index_2026-04-01_001.md"
+    legacy_entry["title"] = "Q: /api/v1/health 复盘"
+    legacy_entry["content"] = "正文提到 /etc/hosts 与 /home"
+    legacy_entry["attachments"] = [
+        {
+            "path": r"D:\SecretHost\Life-Index\attachments\2026\04\photo.jpg",
+            "raw_path": r"D:\SecretHost\Life-Index\attachments\2026\04\photo.jpg",
+            "description": "/var/log 截图",
+        },
+        {
+            "path": "file:///D:/SecretHost/private/leak.jpg",
+            "raw_path": r"C:SecretHost\rel.jpg",
+        },
+    ]
+    legacy_entry["metadata"] = {
+        "message": "/etc/hosts 自定义备注",
+        "attachments": [
+            {"path": r"D:\SecretHost\Life-Index\attachments\2026\04\photo.jpg"}
+        ],
+    }
+
+    # 1. GET /reader/journal
+    stub = _stub()
+    stub.queue_json({"success": True, "schema_version": SCHEMA_JOURNAL, "data": legacy_entry})
+    res_get = client.get("/api/v1/reader/journal", params={"rel_path": legacy_entry["rel_path"]})
+    assert res_get.status_code == 200
+    assert "SecretHost" not in res_get.text
+    d_get = res_get.json()["data"]
+    assert "path" not in d_get
+    assert d_get["attachments"][0]["path"] == "attachments/2026/04/photo.jpg"
+    assert d_get["attachments"][0]["raw_path"] == "attachments/2026/04/photo.jpg"
+    assert d_get["attachments"][0]["description"] == "/var/log 截图"
+    assert d_get["attachments"][1] == {"raw_path": "<redacted-path>"}
+    assert d_get["metadata"]["message"] == "/etc/hosts 自定义备注"
+    assert d_get["metadata"]["attachments"][0]["path"] == "attachments/2026/04/photo.jpg"
+    assert d_get["title"] == legacy_entry["title"]
+    assert d_get["content"] == legacy_entry["content"]
+
+    # 2. POST /reader/batch-get
+    stub = _stub()
+    stub.queue_json({"success": True, "schema_version": SCHEMA_JOURNAL, "data": {"items": [legacy_entry]}})
+    res_batch = client.post("/api/v1/reader/batch-get", json={"rel_paths": [legacy_entry["rel_path"]]})
+    assert res_batch.status_code == 200
+    assert "SecretHost" not in res_batch.text
+    assert res_batch.json()["data"]["items"][0]["attachments"][0]["path"] == "attachments/2026/04/photo.jpg"
+
+    # 3. GET /reader/entries
+    stub = _stub()
+    stub.queue_json(
+        {
+            "success": True,
+            "schema_version": SCHEMA_JOURNAL,
+            "data": {"items": [legacy_entry], "total_matches": 1, "has_more": False, "sort": "date_desc"},
+        }
+    )
+    res_entries = client.get("/api/v1/reader/entries")
+    assert res_entries.status_code == 200
+    assert "SecretHost" not in res_entries.text
+    assert res_entries.json()["data"]["items"][0]["attachments"][0]["path"] == "attachments/2026/04/photo.jpg"
+
+    # 4. GET /reader/digests & GET /reader/digest top-level scan
+    scan_with_host = {
+        "sources": {"complete": False, "unreadable_paths": [r"C:\SecretHost\locked.md"]},
+        "skipped": [
+            {"path": "Journals/2026/04/a.md"},
+            {"path": r"D:\SecretHost\Life-Index\Journals\2026\04\b.md"},
+        ],
+    }
+    stub = _stub()
+    stub.queue_json({"success": True, "schema_version": SCHEMA_DIGEST, "items": [], "scan": scan_with_host})
+    res_digests = client.get("/api/v1/reader/digests")
+    assert res_digests.status_code == 200
+    assert "SecretHost" not in res_digests.text
+    assert res_digests.json()["data"]["scan"]["sources"]["unreadable_paths"] == ["<redacted-path>"]
+    assert res_digests.json()["data"]["scan"]["skipped"] == [
+        {"path": "Journals/2026/04/a.md"},
+        {"path": "Journals/2026/04/b.md"},
+    ]
+
+    stub = _stub()
+    digest_payload = _digest_payload()
+    digest_payload["digest"]["inputs"] = [
+        {
+            "id": "src-1",
+            "path": r"D:\SecretHost\Life-Index\Journals\2026\04\life-index_2026-04-01_001.md",
+        }
+    ]
+    digest_payload["digest"]["related_entries"] = [
+        r"D:\SecretHost\Life-Index\Journals\2026\04\life-index_2026-04-02_001.md",
+    ]
+    digest_payload["scan"] = scan_with_host
+    digest_payload["stale"] = True
+    digest_payload["stale_reasons"] = [
+        {"reason": "reply_added", "path": "Journals/2026/04/reply_001.md"},
+    ]
+    digest_payload["replies"] = [
+        {
+            "id": "r1",
+            "path": "Journals/2026/04/reply_001.md",
+            "content": "回复正文 /etc/hosts",
+        }
+    ]
+    stub.queue_json(digest_payload)
+    stub.queue_json(
+        {
+            "success": True,
+            "schema_version": SCHEMA_JOURNAL,
+            "data": {"items": []},
+        }
+    )
+    res_digest = client.get("/api/v1/reader/digest", params={"date": "2026-04-01"})
+    assert res_digest.status_code == 200
+    assert "SecretHost" not in res_digest.text
+    assert res_digest.json()["data"]["scan"]["sources"]["unreadable_paths"] == ["<redacted-path>"]
+    assert res_digest.json()["data"]["scan"]["skipped"][0]["path"] == "Journals/2026/04/a.md"
+    assert (
+        res_digest.json()["data"]["digest"]["inputs"][0]["path"]
+        == "Journals/2026/04/life-index_2026-04-01_001.md"
+    )
+    assert res_digest.json()["data"]["source_items"][0]["rel_path"] == (
+        "Journals/2026/04/life-index_2026-04-01_001.md"
+    )
+    assert res_digest.json()["data"]["related_entries_items"][0]["rel_path"] == (
+        "Journals/2026/04/life-index_2026-04-02_001.md"
+    )
+    assert res_digest.json()["data"]["stale_reasons"] == [
+        {"reason": "reply_added", "path": "Journals/2026/04/reply_001.md"},
+    ]
+    assert res_digest.json()["data"]["replies"] == [
+        {
+            "id": "r1",
+            "path": "Journals/2026/04/reply_001.md",
+            "content": "回复正文 /etc/hosts",
+        }
+    ]
+    assert "path" not in res_digest.json()["data"]["digest"]

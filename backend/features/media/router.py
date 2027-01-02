@@ -3,9 +3,9 @@
 Mirrors the proven ``m17.attachment-media.v1`` invocation pattern from the
 legacy surface: raw bytes on CLI stdout (``--output -``), a metadata sidecar
 file (``--metadata-output``) created with ``tempfile.mkstemp`` and removed in
-a ``finally`` block.  The sidecar is read through raw ``os.open`` /
-``os.read`` / ``os.close`` — never builtin ``open`` — so the L1 AST boundary
-gate (``backend/test_l1_boundary.py``) stays green.
+a ``finally`` block.  The sidecar is read through
+``backend.core.temp_io.read_json_sidecar`` — never builtin ``open`` — so the
+L1 AST boundary gate (``backend/test_l1_boundary.py``) stays green.
 
 The sidecar envelope is validated strictly before any bytes reach the
 client: pinned schema, ``success is True``, stream status limited to
@@ -19,7 +19,6 @@ the frontend's failure diagnosis costs no second image render.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import tempfile
@@ -40,6 +39,9 @@ from backend.core.contracts import (
     require_schema_version,
 )
 from backend.core.errors import CLI_ERROR_TABLE, CLIError, MappedError, map_cli_error
+from backend.core.presentation import scrub_host_paths
+from backend.core.security import RoutePosture, apply_router_posture
+from backend.core.temp_io import read_json_sidecar
 from backend.models.response import APIResponse
 
 router = APIRouter(prefix="/v1/media", tags=["media"])
@@ -83,7 +85,9 @@ def _error_response(
 
 
 def _cli_error_response(exc: CLIError) -> JSONResponse:
-    return _error_response(map_cli_error(exc), exc.details)
+    # Structured CLI recovery facts are host-path-scrubbed before they reach
+    # the response envelope (relative archive locators stay usable).
+    return _error_response(map_cli_error(exc), scrub_host_paths(exc.details, drop_path_keys=False))
 
 
 def _invalid_cli_payload(message: str) -> JSONResponse:
@@ -93,26 +97,7 @@ def _invalid_cli_payload(message: str) -> JSONResponse:
     )
 
 
-# ── sidecar handling (AST-compliant raw os.* access) ──────────────────────
-
-
-def _read_metadata_sidecar(metadata_path: str) -> dict[str, Any] | None:
-    """Read the m17 sidecar via ``os.open``/``os.read``/``os.close``.
-
-    Returns ``None`` on any missing/unreadable/malformed sidecar — the
-    caller maps that to a contract failure instead of guessing.
-    """
-    fd = -1
-    try:
-        fd = os.open(metadata_path, os.O_RDONLY)
-        raw = os.read(fd, _METADATA_READ_LIMIT)
-        payload = json.loads(raw.decode("utf-8"))
-        return payload if isinstance(payload, dict) else None
-    except (OSError, UnicodeDecodeError, ValueError):
-        return None
-    finally:
-        if fd >= 0:
-            os.close(fd)
+# ── sidecar handling ─────────────────────────────────────────────────────
 
 
 def _header_values(headers: dict[str, Any], name: str) -> list[Any]:
@@ -368,7 +353,7 @@ async def media_file(
             return _error_response(CLI_ERROR_TABLE["ATTACHMENT_PATH_INVALID"])
         try:
             content = await runner.run_bytes(args)
-            metadata = _read_metadata_sidecar(metadata_path)
+            metadata = read_json_sidecar(metadata_path, max_bytes=_METADATA_READ_LIMIT)
         except CLIError as exc:
             return _cli_error_response(exc)
 
@@ -387,7 +372,7 @@ async def media_file(
             pass
 
 
-@router.get("/inspect/{file_path:path}")
+@router.get("/inspect/{file_path:path}", response_model=APIResponse[dict[str, Any]])
 async def inspect_attachment(
     file_path: str,
     runner: CLIRunner = Depends(get_cli_runner),
@@ -413,6 +398,9 @@ async def inspect_attachment(
             "attachment inspect payload is missing its data object"
         )
     return APIResponse.success(data)
+
+
+apply_router_posture(router, RoutePosture.REMOTE_DATA)
 
 
 __all__ = [

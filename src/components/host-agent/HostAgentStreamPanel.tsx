@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { MarkdownRenderer } from '@/components/journal/MarkdownRenderer';
 import { useTranslation } from '@/hooks/useTranslation';
-import { APIClientError, type HostAgentQueryResponse } from '@/lib/api-client';
+import { ApiClientError } from '@/api';
+import type { HostAgentQueryResponse } from '@/lib/api-client';
 import type { HostAgentStreamPhase, HostAgentStreamStatus } from '@/hooks/useHostAgent';
 
 export interface HostAgentStreamPanelProps {
@@ -68,16 +69,16 @@ export function HostAgentStreamPanel({
     return !message || (lang === 'en' && /[\u4e00-\u9fff]/.test(message)) ? phaseLabel : message;
   }, [lang, phaseLabel, statusMessage]);
 
-  // Error frames inside a 200 stream carry a reader-facing reason. Transport and client
-  // errors are English technical strings, so those fall back to the translated body.
-  const hostReason = error instanceof APIClientError && error.status === 200 ? error.message : null;
+  // Only an error frame the host agent put in the stream carries a reader-facing reason.
+  // Transport and API failures fall back to the translated body, whatever their code.
+  const hostReason =
+    error instanceof ApiClientError && error.source === 'host-agent' ? error.message : null;
 
   const retryButton = onRetry && (
     <button
       type="button"
       onClick={onRetry}
-      className="mt-4 cursor-pointer rounded-full border border-[var(--color-gold)]/30 px-5 py-2 text-xs font-medium uppercase tracking-[0.08em] text-[var(--color-gold)] transition-colors duration-300 hover:border-[var(--color-gold)]/60"
-      style={{ fontFamily: 'var(--font-control)' }}
+      className="mt-4 cursor-pointer rounded-full border border-[var(--color-gold)]/30 px-5 py-2 text-xs font-medium uppercase tracking-[0.08em] text-[var(--color-gold)] transition-colors duration-300 hover:border-[var(--color-gold)]/60 font-control"
       data-testid="host-agent-stream-retry"
     >
       {t('retry')}
@@ -92,7 +93,7 @@ export function HostAgentStreamPanel({
         style={{ border: '1px solid rgba(255,180,166,0.18)', background: 'rgba(255,180,166,0.06)' }}
       >
         <span className="material-symbols-outlined mb-3 block text-3xl text-[var(--color-coral)]">error_outline</span>
-        <h4 className="mb-2 text-sm text-[var(--color-primary)]" style={{ fontFamily: 'var(--font-order)' }}>
+        <h4 className="mb-2 text-sm text-[var(--color-primary)] font-order">
           {t('hostAgentStreamErrorTitle')}
         </h4>
         <p className="text-xs text-[var(--color-secondary)]">
@@ -111,7 +112,7 @@ export function HostAgentStreamPanel({
         style={{ border: '1px solid var(--color-hairline)', background: 'var(--color-ether-panel)' }}
       >
         <span className="material-symbols-outlined mb-3 block text-3xl text-[var(--color-muted)]">stop_circle</span>
-        <h4 className="mb-2 text-sm text-[var(--color-primary)]" style={{ fontFamily: 'var(--font-order)' }}>
+        <h4 className="mb-2 text-sm text-[var(--color-primary)] font-order">
           {t('hostAgentStreamCancelledTitle')}
         </h4>
         <p className="text-xs text-[var(--color-secondary)]">
@@ -137,16 +138,15 @@ export function HostAgentStreamPanel({
             aria-hidden="true"
           />
           <p
-            className="text-xs text-[var(--color-secondary)]"
-            style={{ fontFamily: 'var(--font-order)', letterSpacing: '0.08em', textTransform: 'uppercase' }}
+            className="text-xs text-[var(--color-secondary)] font-order"
+            style={{ letterSpacing: '0.08em', textTransform: 'uppercase' }}
           >
             {status === 'connecting' ? t('hostAgentStreamWarming') : t('hostAgentStreamThinking')}
           </p>
         </div>
         <div
-          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--color-muted)]"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--color-muted)] font-order"
           data-testid="host-agent-stream-phase-rail"
-          style={{ fontFamily: 'var(--font-order)' }}
         >
           <span className="text-[var(--color-cyan)]">{phaseLabel}</span>
           <span aria-hidden="true" className="opacity-45">·</span>
@@ -166,9 +166,8 @@ export function HostAgentStreamPanel({
           </div>
         ) : (
           <p
-            className="min-h-6 text-sm leading-relaxed text-[var(--color-secondary)]"
+            className="min-h-6 text-sm leading-relaxed text-[var(--color-secondary)] font-narrative"
             data-testid="host-agent-stream-delta"
-            style={{ fontFamily: 'var(--font-narrative)' }}
           >
             {displayStatusMessage}
           </p>

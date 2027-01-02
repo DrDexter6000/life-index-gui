@@ -14,6 +14,7 @@ const ERROR_MESSAGES_ZH: Record<string, string> = {
   HOST_NOT_ALLOWED: '当前主机头未被本机后端允许',
   PUBLIC_LINK_AUTH_REQUIRED: '远程访问会话已失效，请重新扫码配对',
   PUBLIC_LINK_AUTH_BLOCKED: '远程访问模式下不可修改主机配置',
+  HOST_AGENT_CHANGED: 'Host Agent 地址已变更，请刷新后重试',
   REMOTE_CHANNEL_AI_DISABLED: '当前远程通道已关闭 AI+ 能力',
 
   // CLI/Backend errors
@@ -78,8 +79,10 @@ const ERROR_MESSAGES_ZH: Record<string, string> = {
   SCHEMA_ERROR: '遇到了一点小插曲，请稍后再试',
   MALFORMED_RESPONSE: '遇到了一点小插曲，请稍后再试',
 
-  // HTTP errors
-  HTTP_ERROR: '网络连接失败，请稍后重试',
+  // Transport & HTTP errors: genuine network failures reject fetch (no HTTP status);
+  // HTTP_ERROR / SERVER_ERROR mean the server or gateway actually responded.
+  NETWORK_ERROR: '网络连接失败，请稍后重试',
+  HTTP_ERROR: '请求未被接受，请稍后重试',
 
   // Server-side errors — the network is fine, the server responded with an
   // error. Must not be mislabeled as a network failure.
@@ -98,6 +101,7 @@ const ERROR_MESSAGES_EN: Record<string, string> = {
   HOST_NOT_ALLOWED: 'This host header is not permitted by the local backend.',
   PUBLIC_LINK_AUTH_REQUIRED: 'Remote access session expired. Please scan to pair again.',
   PUBLIC_LINK_AUTH_BLOCKED: 'Host configuration cannot be modified in remote access mode.',
+  HOST_AGENT_CHANGED: 'Host Agent address changed. Refresh and try again.',
   REMOTE_CHANNEL_AI_DISABLED: 'AI+ is disabled on this remote access channel.',
 
   CLI_ERROR: 'Something went wrong. Please try again in a moment.',
@@ -156,7 +160,8 @@ const ERROR_MESSAGES_EN: Record<string, string> = {
   GEOCODE_ERROR: 'Could not detect location automatically. Please enter it manually.',
   SCHEMA_ERROR: 'Something went wrong. Please try again in a moment.',
   MALFORMED_RESPONSE: 'Something went wrong. Please try again in a moment.',
-  HTTP_ERROR: 'Network connection failed. Please try again.',
+  NETWORK_ERROR: 'Network connection failed. Please try again.',
+  HTTP_ERROR: 'The request was not accepted. Please try again.',
   SERVER_ERROR: 'The service hit a temporary error. Please try again.',
   INTERNAL_ERROR: 'The service hit a temporary error. Please try again.',
   UNKNOWN_ERROR: 'Something went wrong. Please try again in a moment.',
@@ -188,7 +193,7 @@ export function getUserMessage(code: string, lang?: 'zh' | 'en'): string {
 }
 
 /**
- * Get a user-friendly error message from an APIClientError.
+ * Get a user-friendly error message from an ApiClientError.
  */
 export function getErrorMessage(error: { code?: string; message?: string }, lang?: 'zh' | 'en'): string {
   const table = resolveLang(lang) === 'en' ? ERROR_MESSAGES_EN : ERROR_MESSAGES_ZH;
@@ -212,7 +217,7 @@ function isNonEmptyString(value: unknown): value is string {
  *
  * Maintenance payloads carry `error` as `null`, a plain string (adapter
  * fallback such as "maintenance-repair-dry-run-unavailable", used as the
- * code), or a structured `{ code, message }`. An APIClientError-like object
+ * code), or a structured `{ code, message }`. An ApiClientError-like object
  * (has a string `code`) is accepted as-is. Only `null`, `undefined` and an
  * empty / whitespace string mean "no error" — this mirrors the backend's
  * strict `error is None`. Any other object that carries no usable code

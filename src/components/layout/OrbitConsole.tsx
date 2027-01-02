@@ -28,7 +28,6 @@ const CONSOLE_STYLE = {
   WebkitBackdropFilter: 'blur(9px) saturate(140%)',
   border: '1px solid var(--color-glass-highlight)',
   boxShadow: '0 24px 70px rgba(0,0,0,0.52)',
-  fontFamily: 'var(--font-control)',
 } as const satisfies CSSProperties;
 
 const ORB_DOT_STYLE = {
@@ -55,12 +54,7 @@ const CHECKING_DOT_STYLE = {
   boxShadow: '0 0 8px rgba(255,255,255,0.18)',
 } as const satisfies CSSProperties;
 
-const FOOTER_STYLE = {
-  fontFamily: 'var(--font-narrative)',
-} as const satisfies CSSProperties;
-
 const LANGUAGE_BUTTON_STYLE = {
-  fontFamily: 'var(--font-control)',
   letterSpacing: '0.08em',
 } as const satisfies CSSProperties;
 
@@ -157,7 +151,7 @@ export function OrbitConsole({
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: -6, scale: 0.98 }}
           transition={{ duration: 0.48, ease: [0.42, 0, 0.25, 1] }}
-          className="absolute right-0 top-[calc(100%+0.75rem)] z-[150] w-[388px] rounded-[20px] p-4"
+          className="absolute right-0 top-[calc(100%+0.75rem)] z-[150] w-[388px] rounded-[20px] p-4 font-control"
           style={CONSOLE_STYLE}
           data-testid="orbit-console"
         >
@@ -277,7 +271,7 @@ export function OrbitConsole({
                   type="button"
                   aria-label={t('switchToZh')}
                   data-sliding-active={lang === 'zh' ? 'true' : undefined}
-                  className={`relative z-10 inline-flex h-7 w-9 items-center justify-center rounded-full text-[0.75rem] font-semibold transition-colors ${
+                  className={`relative z-10 inline-flex h-7 w-9 items-center justify-center rounded-full text-[0.75rem] font-semibold transition-colors font-control ${
                     lang === 'zh' ? 'text-[var(--color-gold)]' : 'text-[var(--color-secondary)] hover:text-[var(--color-primary)]'
                   }`}
                   style={LANGUAGE_BUTTON_STYLE}
@@ -291,7 +285,7 @@ export function OrbitConsole({
                   type="button"
                   aria-label={t('switchToEn')}
                   data-sliding-active={lang === 'en' ? 'true' : undefined}
-                  className={`relative z-10 inline-flex h-7 w-9 items-center justify-center rounded-full text-[0.75rem] font-semibold transition-colors ${
+                  className={`relative z-10 inline-flex h-7 w-9 items-center justify-center rounded-full text-[0.75rem] font-semibold transition-colors font-control ${
                     lang === 'en' ? 'text-[var(--color-gold)]' : 'text-[var(--color-secondary)] hover:text-[var(--color-primary)]'
                   }`}
                   style={LANGUAGE_BUTTON_STYLE}
@@ -305,7 +299,7 @@ export function OrbitConsole({
             </div>
           </div>
 
-          <p className="mt-4 border-t border-white/[0.08] pt-3 text-xs leading-relaxed text-[var(--color-muted)]" style={FOOTER_STYLE} data-testid="orbit-console-footer">
+          <p className="mt-4 border-t border-white/[0.08] pt-3 text-xs leading-relaxed text-[var(--color-muted)] font-narrative" data-testid="orbit-console-footer">
             {t(footerKey)}
           </p>
         </motion.div>

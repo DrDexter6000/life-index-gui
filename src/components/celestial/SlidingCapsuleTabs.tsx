@@ -179,8 +179,7 @@ export function SlidingCapsuleTabs<T extends string>({
             }}
             className={`relative z-10 inline-flex cursor-pointer items-center justify-center rounded-full transition-colors duration-300 disabled:cursor-not-allowed disabled:opacity-40 ${buttonClassName} ${
               isActive ? activeTextClassName : inactiveTextClassName
-            }`}
-            style={{ fontFamily: 'var(--font-control)' }}
+            } font-control`}
           >
             {option.label}
           </button>

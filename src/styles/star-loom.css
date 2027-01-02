@@ -1,0 +1,216 @@
+/* ==========
+   Star-Loom — fixed backdrop stage, 3-layer background, ripples and dust.
+   ========== */
+
+/* Constant-height fixed backdrop stage — anchored at top/left with 100lvh (never
+   inset:0 or 100dvh) so mobile browser address-bar show/hide during scroll causes
+   0px vertical shift and never leaves an uncovered gap at the bottom. */
+.li-fixed-viewport-stage {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100lvh;
+  overflow: hidden;
+}
+
+/* ========== Star-Loom Background (low-GPU 3-layer) ========== */
+/* Shared 16:9 cover coordinate stage — one container keeps backdrop, core and
+   ripple pixel-aligned across any viewport. Three static WebP layers; the
+   ripple ring is the single continuous decorative animation (transform +
+   opacity only, gated by [data-motion="on"] inside no-preference motion). */
+.starloom-stage {
+  position: absolute;
+  /* All three WebP layers (backdrop, core, ripple) share an exact (50%, 50%)
+     pixel center on the smiley face — pure symmetric centering on 100lvh guarantees
+     sub-pixel concentricity and 0px mobile address-bar scroll jump. */
+  width: max(100vw, calc(100vh * 16 / 9));
+  width: max(100vw, calc(100lvh * 16 / 9));
+  height: max(100vh, calc(100vw * 9 / 16));
+  height: max(100lvh, calc(100vw * 9 / 16));
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.starloom-backdrop {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.starloom-core {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 19.27%;
+  aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%) scale(1);
+  will-change: transform, opacity;
+}
+
+/* Static calm state: hidden when frozen (data-motion="off"). */
+.starloom-ripple {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 56%;
+  aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%) scale(0.34);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+/* Atmospheric star-dust layer — pure GPU compositor drift (transform + opacity).
+   Mounted as a dedicated fixed layer at z-index: 2 (above GlobalOverlay scrim, below <main> cards). */
+.starloom-dust-layer {
+  pointer-events: none;
+  overflow: hidden;
+  transition: opacity 620ms var(--ease-symmetric);
+}
+
+/* F8: Long-form reading calm mode fades dust and pauses dots in place (0 Paint/s, zero restart). */
+.starloom-dust-layer[data-reading-calm='true'] {
+  opacity: 0.06;
+}
+
+.starloom-dust-layer[data-reading-calm='true'] .starloom-dust-dot {
+  animation-play-state: paused;
+}
+
+.starloom-dust-dot {
+  position: absolute;
+  border-radius: 9999px;
+  box-shadow: 0 0 4px currentColor;
+  opacity: calc(var(--dust-peak, 0.72) * 0.45);
+  transform: translate3d(0, 0, 0);
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion='on'] .starloom-core {
+    animation: starloom-core-breathe 3.5s ease-in-out infinite;
+  }
+
+  /* Zen mode pauses smiley core breathing in place (no restart on enter/exit),
+     while the expanding dual ripples keep breathing continuously. */
+  [data-motion='on'][data-zen='true'] .starloom-core {
+    animation-play-state: paused;
+  }
+
+  [data-motion='on'] .starloom-ripple--primary {
+    animation: starloom-ripple-wave 7s ease-out infinite;
+  }
+
+  [data-motion='on'] .starloom-ripple--secondary {
+    animation: starloom-ripple-wave 7s ease-out -3.5s infinite;
+  }
+
+  [data-motion='on'] .starloom-dust-dot {
+    animation-name: starloom-dust-breeze, starloom-dust-twinkle;
+    animation-duration: var(--dust-duration, 12s), var(--dust-duration, 12s);
+    animation-timing-function: ease-in-out, linear;
+    animation-delay: var(--dust-delay, 0s), var(--dust-delay, 0s);
+    animation-iteration-count: infinite, infinite;
+  }
+}
+
+/* Gentle breathing pulse synced to the 3.5s ripple emission beat. */
+@keyframes starloom-core-breathe {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(0.982);
+    opacity: 0.92;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.032);
+    opacity: 1;
+  }
+}
+
+/* Warm misty amber-gold dual ripple wave — scale 0.34 -> 1.0 max (never upscaled) + soft atmospheric fade.
+   Compositor-safe: transform and opacity only. */
+@keyframes starloom-ripple-wave {
+  0% {
+    transform: translate(-50%, -50%) scale(0.34);
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.78;
+  }
+  58% {
+    opacity: 0.46;
+  }
+  88% {
+    transform: translate(-50%, -50%) scale(0.98);
+    opacity: 0.12;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+  }
+}
+
+/* Hearth-plume & ambient ember path: smooth continuous rise fanning upward
+   along a long, gentle S-breeze (softly up-left first, then curving up-right). */
+@keyframes starloom-dust-breeze {
+  0% {
+    transform: translate(0px, 0px) scale(0.76);
+  }
+  25% {
+    transform: translate(var(--dust-x1, -3vw), var(--dust-y1, -18vh)) scale(0.96);
+  }
+  52% {
+    transform: translate(var(--dust-x2, -5vw), var(--dust-y2, -38vh)) scale(1);
+  }
+  78% {
+    transform: translate(var(--dust-x3, 4vw), var(--dust-y3, -58vh)) scale(0.92);
+  }
+  100% {
+    transform: translate(var(--dust-x4, 7vw), var(--dust-y4, -74vh)) scale(0.66);
+  }
+}
+
+/* Starlight shimmer over the long rise + two crisp pre-vanish twinkles */
+@keyframes starloom-dust-twinkle {
+  0% {
+    opacity: 0;
+  }
+  6% {
+    opacity: var(--dust-peak, 0.8);
+  }
+  17% {
+    opacity: calc(var(--dust-peak, 0.8) * 0.28);
+  }
+  26% {
+    opacity: var(--dust-peak, 0.8);
+  }
+  41% {
+    opacity: calc(var(--dust-peak, 0.8) * 0.22);
+  }
+  51% {
+    opacity: var(--dust-peak, 0.8);
+  }
+  66% {
+    opacity: calc(var(--dust-peak, 0.8) * 0.24);
+  }
+  75% {
+    opacity: var(--dust-peak, 0.8);
+  }
+  83% {
+    opacity: calc(var(--dust-peak, 0.8) * 0.16);
+  }
+  88% {
+    opacity: var(--dust-peak, 0.8);
+  }
+  92% {
+    opacity: calc(var(--dust-peak, 0.8) * 0.12);
+  }
+  96% {
+    opacity: calc(var(--dust-peak, 0.8) * 0.72);
+  }
+  100% {
+    opacity: 0;
+  }
+}

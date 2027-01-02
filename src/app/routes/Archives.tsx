@@ -332,7 +332,7 @@ export default function Archives() {
   return (
     <div className="li-page-shell li-page-composition li-page-composition--dashboard">
       <section className="li-page-header" aria-label={t('archives')}>
-        <h1 className="li-page-title" style={{ fontFamily: 'var(--font-divine)' }}>
+        <h1 className="li-page-title font-divine">
           {title}
         </h1>
       </section>
@@ -426,8 +426,7 @@ export default function Archives() {
                   {t('panelOnThisDayKicker')}
                 </p>
                 <span
-                  className="shrink-0 whitespace-nowrap text-xs uppercase tracking-widest text-[var(--color-muted)] opacity-75"
-                  style={{ fontFamily: 'var(--font-order)' }}
+                  className="shrink-0 whitespace-nowrap text-xs uppercase tracking-widest text-[var(--color-muted)] opacity-75 font-order"
                 >
                   {briefView && t('panelOnThisDayLiveBadge')}
                 </span>
@@ -435,8 +434,7 @@ export default function Archives() {
 
               {/* F15: the localized section title stays visible even when a live entry replaces the placeholder. */}
               <p
-                className="mt-1.5 text-base leading-snug text-[var(--color-primary)]"
-                style={{ fontFamily: 'var(--font-narrative)' }}
+                className="mt-1.5 text-base leading-snug text-[var(--color-primary)] font-narrative"
               >
                 {t('panelOnThisDayTitle')}
               </p>
@@ -481,8 +479,7 @@ export default function Archives() {
             </div>
 
             <p
-              className="mt-5 text-xs tracking-wider text-[var(--color-muted)]"
-              style={{ fontFamily: 'var(--font-order)' }}
+              className="mt-5 text-xs tracking-wider text-[var(--color-muted)] font-order"
             >
               {primaryOtd
                 ? [
@@ -506,8 +503,7 @@ export default function Archives() {
                 <p className="li-panel-kicker">{t('panelDigestPulseKicker')}</p>
                 <span
                   data-testid="panel-digest-status-readout"
-                  className="text-xs text-[var(--color-muted)] opacity-75"
-                  style={{ fontFamily: 'var(--font-order)' }}
+                  className="text-xs text-[var(--color-muted)] opacity-75 font-order"
                 >
                   {digestStatusReadout}
                 </span>

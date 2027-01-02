@@ -48,12 +48,12 @@
         "title": "APIResponse",
         "type": "object"
       },
-      "APIResponse_JournalDetail_": {
+      "APIResponse_BriefData_": {
         "properties": {
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/JournalDetail"
+                "$ref": "#/components/schemas/BriefData"
               },
               {
                 "type": "null"
@@ -92,15 +92,15 @@
         "required": [
           "ok"
         ],
-        "title": "APIResponse[JournalDetail]",
+        "title": "APIResponse[BriefData]",
         "type": "object"
       },
-      "APIResponse_SearchResponse_": {
+      "APIResponse_BriefHeatmapData_": {
         "properties": {
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/SearchResponse"
+                "$ref": "#/components/schemas/BriefHeatmapData"
               },
               {
                 "type": "null"
@@ -139,7 +139,853 @@
         "required": [
           "ok"
         ],
-        "title": "APIResponse[SearchResponse]",
+        "title": "APIResponse[BriefHeatmapData]",
+        "type": "object"
+      },
+      "APIResponse_FragmentCaptureData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FragmentCaptureData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[FragmentCaptureData]",
+        "type": "object"
+      },
+      "APIResponse_IndexTreeData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IndexTreeData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[IndexTreeData]",
+        "type": "object"
+      },
+      "APIResponse_JournalCaptureData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JournalCaptureData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[JournalCaptureData]",
+        "type": "object"
+      },
+      "APIResponse_JournalDeleteData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JournalDeleteData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[JournalDeleteData]",
+        "type": "object"
+      },
+      "APIResponse_JournalRestoreData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JournalRestoreData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[JournalRestoreData]",
+        "type": "object"
+      },
+      "APIResponse_OrbitCompanionConfig_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrbitCompanionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[OrbitCompanionConfig]",
+        "type": "object"
+      },
+      "APIResponse_OrbitResetData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrbitResetData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[OrbitResetData]",
+        "type": "object"
+      },
+      "APIResponse_ReaderBatchGetData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReaderBatchGetData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[ReaderBatchGetData]",
+        "type": "object"
+      },
+      "APIResponse_ReaderDeletedEntriesData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReaderDeletedEntriesData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[ReaderDeletedEntriesData]",
+        "type": "object"
+      },
+      "APIResponse_ReaderDigestsData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReaderDigestsData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[ReaderDigestsData]",
+        "type": "object"
+      },
+      "APIResponse_ReaderEntriesData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReaderEntriesData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[ReaderEntriesData]",
+        "type": "object"
+      },
+      "APIResponse_ReaderJournalData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReaderJournalData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[ReaderJournalData]",
+        "type": "object"
+      },
+      "APIResponse_RemoteChannelsData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RemoteChannelsData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[RemoteChannelsData]",
+        "type": "object"
+      },
+      "APIResponse_RemotePairData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RemotePairData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[RemotePairData]",
+        "type": "object"
+      },
+      "APIResponse_RemoteRevokeData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RemoteRevokeData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[RemoteRevokeData]",
+        "type": "object"
+      },
+      "APIResponse_SearchQueryData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchQueryData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[SearchQueryData]",
+        "type": "object"
+      },
+      "APIResponse_SystemConfigData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemConfigData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[SystemConfigData]",
+        "type": "object"
+      },
+      "APIResponse_SystemHandshakeData_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemHandshakeData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "APIResponse[SystemHandshakeData]",
         "type": "object"
       },
       "APIResponse_dict_str__Any__": {
@@ -191,55 +1037,41 @@
         "title": "APIResponse[dict[str, Any]]",
         "type": "object"
       },
-      "APIResponse_list_JournalSummary__": {
+      "AskHealthData": {
+        "description": "Ask relay connection status: a bare payload WITHOUT the API envelope.",
         "properties": {
-          "data": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/JournalSummary"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Data"
-          },
-          "error": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "meta": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Meta"
-          },
-          "ok": {
-            "title": "Ok",
+          "configured": {
+            "title": "Configured",
             "type": "boolean"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "runtime": {
+            "title": "Runtime"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "not_configured",
+              "configured_unreachable",
+              "disabled_on_channel"
+            ],
+            "title": "State",
+            "type": "string"
           }
         },
         "required": [
-          "ok"
+          "state",
+          "configured",
+          "ready"
         ],
-        "title": "APIResponse[list[JournalSummary]]",
+        "title": "AskHealthData",
         "type": "object"
       },
       "AskStreamRequest": {
@@ -631,6 +1463,90 @@
         "title": "Body_edit_journal_with_files_api_v1_journals__journal_id__edit_post",
         "type": "object"
       },
+      "BriefData": {
+        "additionalProperties": true,
+        "description": "``brief.v1`` payload verbatim plus the derived ``incomplete_sections``.",
+        "properties": {
+          "incomplete_sections": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Incomplete Sections",
+            "type": "array"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "incomplete_sections"
+        ],
+        "title": "BriefData",
+        "type": "object"
+      },
+      "BriefHeatmapData": {
+        "description": "Projected aggregate buckets (days without a bucket are absent).",
+        "properties": {
+          "active_days": {
+            "title": "Active Days",
+            "type": "integer"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/BriefHeatmapDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "since": {
+            "title": "Since",
+            "type": "string"
+          },
+          "total_days_in_month": {
+            "title": "Total Days In Month",
+            "type": "integer"
+          },
+          "until": {
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "since",
+          "until",
+          "days",
+          "active_days",
+          "total_days_in_month"
+        ],
+        "title": "BriefHeatmapData",
+        "type": "object"
+      },
+      "BriefHeatmapDay": {
+        "description": "One CLI-reported day bucket.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "count"
+        ],
+        "title": "BriefHeatmapDay",
+        "type": "object"
+      },
       "DigestLinkRequest": {
         "description": "Optimistic-concurrency digest link mutation request.",
         "properties": {
@@ -681,6 +1597,190 @@
           "date"
         ],
         "title": "DigestLinkRequest",
+        "type": "object"
+      },
+      "FragmentCaptureData": {
+        "additionalProperties": true,
+        "description": "``POST /v1/fragments`` payload.",
+        "properties": {
+          "attachment_exif": {
+            "items": {},
+            "title": "Attachment Exif",
+            "type": "array"
+          },
+          "attachments": {
+            "items": {},
+            "title": "Attachments",
+            "type": "array"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "dedupe_check": {
+            "title": "Dedupe Check",
+            "type": "string"
+          },
+          "dedupe_unreadable_count": {
+            "title": "Dedupe Unreadable Count",
+            "type": "integer"
+          },
+          "dedupe_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dedupe Warning"
+          },
+          "deduplicated": {
+            "title": "Deduplicated",
+            "type": "boolean"
+          },
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "expressed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expressed At"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "index_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Status"
+          },
+          "ingested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingested At"
+          },
+          "rel_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rel Path"
+          },
+          "retained_attachment_count": {
+            "title": "Retained Attachment Count",
+            "type": "integer"
+          },
+          "stored_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored Text"
+          },
+          "unapplied_attachments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unapplied Attachments",
+            "type": "array"
+          },
+          "unapplied_attachments_count": {
+            "title": "Unapplied Attachments Count",
+            "type": "integer"
+          },
+          "warnings": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Warnings"
+          },
+          "write_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Write Outcome"
+          }
+        },
+        "required": [
+          "id",
+          "rel_path",
+          "date",
+          "expressed_at",
+          "ingested_at",
+          "deduplicated",
+          "deleted",
+          "write_outcome",
+          "index_status",
+          "stored_text",
+          "attachments",
+          "attachment_exif",
+          "dedupe_check",
+          "dedupe_unreadable_count",
+          "unapplied_attachments_count",
+          "unapplied_attachments",
+          "dedupe_warning",
+          "retained_attachment_count",
+          "warnings"
+        ],
+        "title": "FragmentCaptureData",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -788,23 +1888,167 @@
         "title": "IndexRebuildRequest",
         "type": "object"
       },
-      "JournalAttachment": {
+      "IndexTreeData": {
+        "additionalProperties": true,
+        "description": "index-tree discover / navigate payload (``m31.index_tree.v1``), verbatim.",
         "properties": {
-          "contentType": {
-            "default": "application/octet-stream",
-            "title": "Contenttype",
+          "command": {
+            "title": "Command",
             "type": "string"
           },
-          "filename": {
-            "title": "Filename",
+          "data": {
+            "$ref": "#/components/schemas/IndexTreeInnerData"
+          },
+          "generated_at": {
+            "title": "Generated At",
             "type": "string"
           },
-          "relPath": {
-            "title": "Relpath",
+          "schema_version": {
+            "title": "Schema Version",
             "type": "string"
           },
-          "sizeBytes": {
+          "success": {
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "schema_version"
+        ],
+        "title": "IndexTreeData",
+        "type": "object"
+      },
+      "IndexTreeFilter": {
+        "description": "One ``facet=value1||value2`` navigation filter.",
+        "properties": {
+          "facet": {
+            "title": "Facet",
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "facet"
+        ],
+        "title": "IndexTreeFilter",
+        "type": "object"
+      },
+      "IndexTreeInnerData": {
+        "additionalProperties": true,
+        "description": "Inner ``data`` object of an ``m31.index_tree.v1`` CLI payload.",
+        "properties": {
+          "digests": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Digests",
+            "type": "array"
+          },
+          "entries": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "entry_pointers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entry Pointers",
+            "type": "array"
+          },
+          "facets": {
+            "additionalProperties": true,
+            "title": "Facets",
+            "type": "object"
+          },
+          "freshness": {
+            "additionalProperties": true,
+            "title": "Freshness",
+            "type": "object"
+          }
+        },
+        "title": "IndexTreeInnerData",
+        "type": "object"
+      },
+      "IndexTreeNavigateRequest": {
+        "additionalProperties": false,
+        "description": "Body of ``POST /v1/search/index-tree/navigate``.",
+        "properties": {
+          "date_from": {
             "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date From"
+          },
+          "date_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date To"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/IndexTreeFilter"
+            },
+            "title": "Filters",
+            "type": "array"
+          }
+        },
+        "title": "IndexTreeNavigateRequest",
+        "type": "object"
+      },
+      "JournalCaptureData": {
+        "additionalProperties": true,
+        "description": "``POST /v1/journals`` payload (Save-First).",
+        "properties": {
+          "attachments_failed_count": {
+            "title": "Attachments Failed Count",
+            "type": "integer"
+          },
+          "attachments_processed": {
+            "items": {},
+            "title": "Attachments Processed",
+            "type": "array"
+          },
+          "confirmation": {
+            "title": "Confirmation"
+          },
+          "confirmation_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Message"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
               {
                 "type": "integer"
               },
@@ -812,14 +2056,126 @@
                 "type": "null"
               }
             ],
-            "title": "Sizebytes"
+            "title": "Id"
+          },
+          "index_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Status"
+          },
+          "journal_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Journal Path"
+          },
+          "location_auto_filled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Auto Filled"
+          },
+          "needs_confirmation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs Confirmation"
+          },
+          "rel_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rel Path"
+          },
+          "related_candidates": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Related Candidates"
+          },
+          "retained_attachment_count": {
+            "title": "Retained Attachment Count",
+            "type": "integer"
+          },
+          "weather_auto_filled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weather Auto Filled"
+          },
+          "write_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Write Outcome"
           }
         },
         "required": [
-          "relPath",
-          "filename"
+          "id",
+          "journal_path",
+          "rel_path",
+          "write_outcome",
+          "index_status",
+          "needs_confirmation",
+          "confirmation",
+          "confirmation_message",
+          "related_candidates",
+          "attachments_processed",
+          "attachments_failed_count",
+          "retained_attachment_count",
+          "location_auto_filled",
+          "weather_auto_filled"
         ],
-        "title": "JournalAttachment",
+        "title": "JournalCaptureData",
         "type": "object"
       },
       "JournalConfirmPayload": {
@@ -879,121 +2235,239 @@
         "title": "JournalDeleteApplyPayload",
         "type": "object"
       },
-      "JournalDetail": {
+      "JournalDeleteAttachmentKept": {
+        "additionalProperties": true,
+        "description": "An attachment that stays because something else still uses it.",
         "properties": {
-          "abstract": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Abstract"
-          },
-          "attachments": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/JournalAttachment"
-            },
-            "title": "Attachments",
-            "type": "array"
-          },
-          "content": {
-            "title": "Content",
+          "reason": {
+            "title": "Reason",
             "type": "string"
           },
-          "date": {
-            "title": "Date",
+          "rel_path": {
+            "title": "Rel Path",
             "type": "string"
           },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "links": {
-            "default": [],
+          "used_by": {
             "items": {
               "type": "string"
             },
-            "title": "Links",
+            "title": "Used By",
             "type": "array"
-          },
-          "location": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Location"
-          },
-          "moods": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Moods",
-            "type": "array"
-          },
-          "people": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "People",
-            "type": "array"
-          },
-          "project": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "topics": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Topics",
-            "type": "array"
-          },
-          "weather": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Weather"
-          },
-          "wordCount": {
-            "default": 0,
-            "title": "Wordcount",
-            "type": "integer"
           }
         },
         "required": [
-          "id",
-          "title",
-          "date",
-          "content"
+          "rel_path",
+          "reason"
         ],
-        "title": "JournalDetail",
+        "title": "JournalDeleteAttachmentKept",
+        "type": "object"
+      },
+      "JournalDeleteAttachments": {
+        "additionalProperties": true,
+        "description": "Attachment impact of a delete.",
+        "properties": {
+          "kept": {
+            "items": {
+              "$ref": "#/components/schemas/JournalDeleteAttachmentKept"
+            },
+            "title": "Kept",
+            "type": "array"
+          },
+          "moves": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Moves",
+            "type": "array"
+          }
+        },
+        "title": "JournalDeleteAttachments",
+        "type": "object"
+      },
+      "JournalDeleteData": {
+        "additionalProperties": true,
+        "description": "CLI delete preview / apply payload.",
+        "properties": {
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "attachments": {
+            "$ref": "#/components/schemas/JournalDeleteAttachments"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
+          "display_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Label"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "entry_kind": {
+            "title": "Entry Kind",
+            "type": "string"
+          },
+          "file_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Sha256"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "index_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Status"
+          },
+          "recoverable": {
+            "title": "Recoverable",
+            "type": "boolean"
+          },
+          "referenced_by": {
+            "items": {
+              "$ref": "#/components/schemas/JournalDeleteReference"
+            },
+            "title": "Referenced By",
+            "type": "array"
+          },
+          "rel_path": {
+            "title": "Rel Path",
+            "type": "string"
+          },
+          "restore_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restore Command"
+          },
+          "side_effects": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Side Effects",
+            "type": "array"
+          },
+          "side_effects_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Side Effects Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unreadable_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unreadable Paths",
+            "type": "array"
+          },
+          "write_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Write Outcome"
+          }
+        },
+        "required": [
+          "rel_path"
+        ],
+        "title": "JournalDeleteData",
+        "type": "object"
+      },
+      "JournalDeleteReference": {
+        "additionalProperties": true,
+        "description": "An entry that links to the one being deleted.",
+        "properties": {
+          "entry_kind": {
+            "title": "Entry Kind",
+            "type": "string"
+          },
+          "rel_path": {
+            "title": "Rel Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rel_path",
+          "entry_kind"
+        ],
+        "title": "JournalDeleteReference",
         "type": "object"
       },
       "JournalEditPayload": {
@@ -1213,6 +2687,132 @@
         "title": "JournalEditPayload",
         "type": "object"
       },
+      "JournalRestoreData": {
+        "additionalProperties": true,
+        "description": "CLI restore payload.",
+        "properties": {
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "attachments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Attachments",
+            "type": "array"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "display_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Label"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "entry_kind": {
+            "title": "Entry Kind",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "index_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Status"
+          },
+          "missing_attachments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Attachments",
+            "type": "array"
+          },
+          "rel_path": {
+            "title": "Rel Path",
+            "type": "string"
+          },
+          "side_effects": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Side Effects",
+            "type": "array"
+          },
+          "side_effects_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Side Effects Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "write_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Write Outcome"
+          }
+        },
+        "required": [
+          "rel_path"
+        ],
+        "title": "JournalRestoreData",
+        "type": "object"
+      },
       "JournalRestorePayload": {
         "description": "Restore payload; defaults to ``apply`` (``dry_run=False``).",
         "properties": {
@@ -1225,92 +2825,47 @@
         "title": "JournalRestorePayload",
         "type": "object"
       },
-      "JournalSummary": {
+      "OrbitCompanionConfig": {
+        "additionalProperties": true,
+        "description": "Non-secret Orbit companion provider config, relayed verbatim.",
         "properties": {
-          "abstract": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Abstract"
+          "api_key_set": {
+            "title": "Api Key Set",
+            "type": "boolean"
           },
-          "date": {
-            "title": "Date",
+          "base_url": {
+            "title": "Base Url",
             "type": "string"
           },
-          "id": {
-            "title": "Id",
+          "config_path": {
+            "title": "Config Path",
             "type": "string"
           },
-          "location": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Location"
-          },
-          "moods": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Moods",
-            "type": "array"
-          },
-          "people": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "People",
-            "type": "array"
-          },
-          "project": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project"
-          },
-          "tags": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Tags",
-            "type": "array"
-          },
-          "title": {
-            "title": "Title",
+          "model": {
+            "title": "Model",
             "type": "string"
           },
-          "topics": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Topics",
-            "type": "array"
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "provider_configured": {
+            "title": "Provider Configured",
+            "type": "boolean"
+          },
+          "reasoning_effort": {
+            "title": "Reasoning Effort",
+            "type": "string"
           }
         },
         "required": [
-          "id",
-          "title",
-          "date"
+          "provider",
+          "model",
+          "base_url",
+          "api_key_set",
+          "provider_configured"
         ],
-        "title": "JournalSummary",
+        "title": "OrbitCompanionConfig",
         "type": "object"
       },
       "OrbitConfigRelayRequest": {
@@ -1363,6 +2918,328 @@
         "title": "OrbitConfigRelayRequest",
         "type": "object"
       },
+      "OrbitResetData": {
+        "additionalProperties": true,
+        "description": "Result of clearing Orbit's in-memory conversations, relayed verbatim.",
+        "properties": {
+          "cleared": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Cleared"
+          }
+        },
+        "title": "OrbitResetData",
+        "type": "object"
+      },
+      "ReaderBacklinkState": {
+        "enum": [
+          "index_missing",
+          "empty",
+          "linked"
+        ],
+        "type": "string"
+      },
+      "ReaderBatchGetData": {
+        "additionalProperties": true,
+        "description": "CLI batch payload; every item gains ``backlink_state``.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReaderJournalEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ReaderBatchGetData",
+        "type": "object"
+      },
+      "ReaderDeletedEntriesData": {
+        "description": "Recoverable deleted entries in reverse delete order.",
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "sort": {
+            "title": "Sort",
+            "type": "string"
+          },
+          "total_found": {
+            "title": "Total Found",
+            "type": "integer"
+          },
+          "total_matches": {
+            "title": "Total Matches",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total_matches",
+          "total_found",
+          "has_more",
+          "sort"
+        ],
+        "title": "ReaderDeletedEntriesData",
+        "type": "object"
+      },
+      "ReaderDigestsData": {
+        "description": "One page of day digests.",
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "scan": {
+            "title": "Scan"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "has_more",
+          "scan"
+        ],
+        "title": "ReaderDigestsData",
+        "type": "object"
+      },
+      "ReaderEntriesData": {
+        "description": "Recent items plus month-scoped digests.",
+        "properties": {
+          "digests": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Digests",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "sort": {
+            "title": "Sort"
+          },
+          "total_matches": {
+            "title": "Total Matches",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "digests",
+          "total_matches",
+          "has_more",
+          "sort"
+        ],
+        "title": "ReaderEntriesData",
+        "type": "object"
+      },
+      "ReaderJournalData": {
+        "additionalProperties": true,
+        "description": "CLI journal dict plus the derived ``backlink_state``.",
+        "properties": {
+          "backlink_state": {
+            "$ref": "#/components/schemas/ReaderBacklinkState"
+          }
+        },
+        "required": [
+          "backlink_state"
+        ],
+        "title": "ReaderJournalData",
+        "type": "object"
+      },
+      "ReaderJournalEntry": {
+        "additionalProperties": true,
+        "description": "CLI journal entry annotated with the derived backlink classification.",
+        "properties": {
+          "backlink_state": {
+            "$ref": "#/components/schemas/ReaderBacklinkState"
+          }
+        },
+        "required": [
+          "backlink_state"
+        ],
+        "title": "ReaderJournalEntry",
+        "type": "object"
+      },
+      "RemoteChannelInfo": {
+        "description": "Capabilities of one transport channel.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "https_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Https Url"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "recommended": {
+            "title": "Recommended",
+            "type": "boolean"
+          },
+          "serve_configured": {
+            "title": "Serve Configured",
+            "type": "boolean"
+          },
+          "supports_ai_plus": {
+            "title": "Supports Ai Plus",
+            "type": "boolean"
+          },
+          "supports_pwa": {
+            "title": "Supports Pwa",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "supports_pwa",
+          "supports_ai_plus",
+          "recommended",
+          "note"
+        ],
+        "title": "RemoteChannelInfo",
+        "type": "object"
+      },
+      "RemoteChannelsData": {
+        "description": "Transport channel capability matrix.",
+        "properties": {
+          "cloudflare_quick_tunnel": {
+            "$ref": "#/components/schemas/RemoteChannelInfo"
+          },
+          "custom_https": {
+            "$ref": "#/components/schemas/RemoteChannelInfo"
+          },
+          "session_summary": {
+            "$ref": "#/components/schemas/RemoteSessionSummary"
+          },
+          "tailscale_serve": {
+            "$ref": "#/components/schemas/RemoteChannelInfo"
+          }
+        },
+        "required": [
+          "tailscale_serve",
+          "cloudflare_quick_tunnel",
+          "custom_https",
+          "session_summary"
+        ],
+        "title": "RemoteChannelsData",
+        "type": "object"
+      },
+      "RemotePairData": {
+        "description": "One-time pairing code plus QR handoff.",
+        "properties": {
+          "active_sessions": {
+            "title": "Active Sessions",
+            "type": "integer"
+          },
+          "channel": {
+            "enum": [
+              "tailscale_serve",
+              "custom_https"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "code_ttl_seconds": {
+            "title": "Code Ttl Seconds",
+            "type": "integer"
+          },
+          "expires_at": {
+            "description": "Code expiry as Unix epoch seconds.",
+            "title": "Expires At",
+            "type": "number"
+          },
+          "one_time_code": {
+            "title": "One Time Code",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "pairing_url": {
+            "title": "Pairing Url",
+            "type": "string"
+          },
+          "qr_data_url": {
+            "title": "Qr Data Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "origin",
+          "pairing_url",
+          "one_time_code",
+          "expires_at",
+          "code_ttl_seconds",
+          "qr_data_url",
+          "active_sessions"
+        ],
+        "title": "RemotePairData",
+        "type": "object"
+      },
       "RemotePairRequest": {
         "properties": {
           "channel": {
@@ -1398,6 +3275,50 @@
         "title": "RemotePairRequest",
         "type": "object"
       },
+      "RemoteRevokeData": {
+        "description": "Pending codes cleared and sessions revoked.",
+        "properties": {
+          "revoked": {
+            "const": true,
+            "title": "Revoked",
+            "type": "boolean"
+          },
+          "revoked_codes": {
+            "title": "Revoked Codes",
+            "type": "integer"
+          },
+          "revoked_sessions": {
+            "title": "Revoked Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revoked",
+          "revoked_codes",
+          "revoked_sessions"
+        ],
+        "title": "RemoteRevokeData",
+        "type": "object"
+      },
+      "RemoteSessionSummary": {
+        "description": "Live RemoteSession counters from the shared session store.",
+        "properties": {
+          "active_codes": {
+            "title": "Active Codes",
+            "type": "integer"
+          },
+          "active_sessions": {
+            "title": "Active Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "active_codes",
+          "active_sessions"
+        ],
+        "title": "RemoteSessionSummary",
+        "type": "object"
+      },
       "RepairApplyRequest": {
         "properties": {
           "confirmed": {
@@ -1425,6 +3346,60 @@
           "confirmed"
         ],
         "title": "RepairApplyRequest",
+        "type": "object"
+      },
+      "SearchQueryData": {
+        "description": "Projected compact search payload.",
+        "properties": {
+          "compact": {
+            "const": true,
+            "default": true,
+            "title": "Compact",
+            "type": "boolean"
+          },
+          "entity_expansion": {
+            "title": "Entity Expansion"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "meta": {
+            "title": "Meta"
+          },
+          "no_confident_match": {
+            "title": "No Confident Match",
+            "type": "boolean"
+          },
+          "outside_filters": {
+            "title": "Outside Filters"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/SearchQueryResultEntry"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_matches": {
+            "title": "Total Matches",
+            "type": "integer"
+          },
+          "warnings": {
+            "title": "Warnings"
+          }
+        },
+        "required": [
+          "results",
+          "total",
+          "total_matches",
+          "has_more"
+        ],
+        "title": "SearchQueryData",
         "type": "object"
       },
       "SearchQueryRequest": {
@@ -1556,9 +3531,41 @@
         "title": "SearchQueryRequest",
         "type": "object"
       },
-      "SearchRequest": {
+      "SearchQueryResultEntry": {
+        "description": "One compact result: exactly the ``_ENTRY_FIELDS`` projection.",
         "properties": {
-          "dateEnd": {
+          "abstract": {
+            "title": "Abstract"
+          },
+          "attachment_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attachment Count"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "date": {
+            "title": "Date"
+          },
+          "display_label": {
             "anyOf": [
               {
                 "type": "string"
@@ -1567,9 +3574,18 @@
                 "type": "null"
               }
             ],
-            "title": "Dateend"
+            "title": "Display Label"
           },
-          "dateStart": {
+          "entry_kind": {
+            "title": "Entry Kind"
+          },
+          "id": {
+            "title": "Id"
+          },
+          "location": {
+            "title": "Location"
+          },
+          "match_level": {
             "anyOf": [
               {
                 "type": "string"
@@ -1578,95 +3594,88 @@
                 "type": "null"
               }
             ],
-            "title": "Datestart"
+            "title": "Match Level"
           },
-          "level": {
-            "default": 3,
-            "title": "Level",
-            "type": "integer"
+          "matched_in": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Matched In",
+            "type": "array"
           },
-          "limit": {
-            "default": 20,
-            "maximum": 100.0,
-            "minimum": 1.0,
-            "title": "Limit",
-            "type": "integer"
+          "matched_wordings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Matched Wordings",
+            "type": "array"
           },
           "moods": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
             "title": "Moods"
           },
           "people": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
             "title": "People"
           },
-          "query": {
-            "default": "",
-            "title": "Query",
-            "type": "string"
+          "project": {
+            "title": "Project"
+          },
+          "rel_path": {
+            "title": "Rel Path"
+          },
+          "snippet": {
+            "title": "Snippet"
+          },
+          "tags": {
+            "title": "Tags"
+          },
+          "title": {
+            "title": "Title"
           },
           "topics": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
             "title": "Topics"
           }
         },
-        "title": "SearchRequest",
+        "title": "SearchQueryResultEntry",
         "type": "object"
       },
-      "SearchResponse": {
+      "SystemConfigData": {
+        "description": "Desktop-only GUI runtime configuration posture.",
         "properties": {
-          "meta": {
-            "additionalProperties": true,
-            "title": "Meta",
-            "type": "object"
+          "host_agent_configured": {
+            "title": "Host Agent Configured",
+            "type": "boolean"
           },
-          "results": {
-            "items": {
-              "$ref": "#/components/schemas/JournalSummary"
-            },
-            "title": "Results",
-            "type": "array"
+          "host_agent_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Agent Url"
           },
-          "total": {
-            "title": "Total",
-            "type": "integer"
+          "listener_mode": {
+            "enum": [
+              "desktop",
+              "remote"
+            ],
+            "title": "Listener Mode",
+            "type": "string"
+          },
+          "remote_ai_disabled": {
+            "title": "Remote Ai Disabled",
+            "type": "boolean"
           }
         },
         "required": [
-          "results",
-          "total"
+          "listener_mode",
+          "host_agent_configured",
+          "host_agent_url",
+          "remote_ai_disabled"
         ],
-        "title": "SearchResponse",
+        "title": "SystemConfigData",
         "type": "object"
       },
       "SystemConfigUpdateRequest": {
@@ -1686,6 +3695,178 @@
         },
         "title": "SystemConfigUpdateRequest",
         "type": "object"
+      },
+      "SystemHandshakeCapabilities": {
+        "additionalProperties": true,
+        "description": "Additive CLI subcommands probed through ``--help``.",
+        "properties": {
+          "journal_delete": {
+            "title": "Journal Delete",
+            "type": "boolean"
+          }
+        },
+        "title": "SystemHandshakeCapabilities",
+        "type": "object"
+      },
+      "SystemHandshakeData": {
+        "description": "CLI startup handshake result (reader-first: version, then health).",
+        "properties": {
+          "capabilities": {
+            "$ref": "#/components/schemas/SystemHandshakeCapabilities"
+          },
+          "checks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "cli_available": {
+            "title": "Cli Available",
+            "type": "boolean"
+          },
+          "compatible": {
+            "title": "Compatible",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemHandshakeErrorDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "health": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health"
+          },
+          "health_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "healthy",
+                  "degraded",
+                  "unhealthy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Status"
+          },
+          "minimum_repo_version": {
+            "title": "Minimum Repo Version",
+            "type": "string"
+          },
+          "onboarding_schema_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Onboarding Schema Version"
+          },
+          "package_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Version"
+          },
+          "repo_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Version"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SystemHandshakeStatus"
+          },
+          "upgrade_required": {
+            "title": "Upgrade Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "cli_available",
+          "compatible",
+          "upgrade_required",
+          "package_version",
+          "repo_version",
+          "onboarding_schema_version",
+          "minimum_repo_version",
+          "health_status",
+          "checks",
+          "health",
+          "error"
+        ],
+        "title": "SystemHandshakeData",
+        "type": "object"
+      },
+      "SystemHandshakeErrorDetail": {
+        "additionalProperties": true,
+        "description": "``run_handshake()`` terminal or health-probe error.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "returncode": {
+            "title": "Returncode",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "SystemHandshakeErrorDetail",
+        "type": "object"
+      },
+      "SystemHandshakeStatus": {
+        "enum": [
+          "ok",
+          "degraded",
+          "incompatible",
+          "unavailable",
+          "unhealthy"
+        ],
+        "type": "string"
       },
       "ValidationError": {
         "properties": {
@@ -1726,145 +3907,6 @@
         ],
         "title": "ValidationError",
         "type": "object"
-      },
-      "backend__features__search__router__IndexTreeFilter": {
-        "description": "One ``facet=value1||value2`` navigation filter.",
-        "properties": {
-          "facet": {
-            "title": "Facet",
-            "type": "string"
-          },
-          "values": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Values",
-            "type": "array"
-          }
-        },
-        "required": [
-          "facet"
-        ],
-        "title": "IndexTreeFilter",
-        "type": "object"
-      },
-      "backend__features__search__router__IndexTreeNavigateRequest": {
-        "description": "Body of ``POST /v1/search/index-tree/navigate``.",
-        "properties": {
-          "date_from": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Date From"
-          },
-          "date_to": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Date To"
-          },
-          "filters": {
-            "items": {
-              "$ref": "#/components/schemas/backend__features__search__router__IndexTreeFilter"
-            },
-            "title": "Filters",
-            "type": "array"
-          }
-        },
-        "title": "IndexTreeNavigateRequest",
-        "type": "object"
-      },
-      "backend__routers__index_tree__IndexTreeFilter": {
-        "properties": {
-          "facet": {
-            "title": "Facet",
-            "type": "string"
-          },
-          "values": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Values",
-            "type": "array"
-          }
-        },
-        "required": [
-          "facet"
-        ],
-        "title": "IndexTreeFilter",
-        "type": "object"
-      },
-      "backend__routers__index_tree__IndexTreeNavigateRequest": {
-        "properties": {
-          "dateFrom": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Datefrom"
-          },
-          "dateTo": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dateto"
-          },
-          "entityMaxHops": {
-            "anyOf": [
-              {
-                "maximum": 5.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Entitymaxhops"
-          },
-          "entityNeighbors": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Entityneighbors",
-            "type": "array"
-          },
-          "entityRelations": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Entityrelations",
-            "type": "array"
-          },
-          "filters": {
-            "items": {
-              "$ref": "#/components/schemas/backend__routers__index_tree__IndexTreeFilter"
-            },
-            "title": "Filters",
-            "type": "array"
-          }
-        },
-        "title": "IndexTreeNavigateRequest",
-        "type": "object"
       }
     }
   },
@@ -1895,58 +3937,6 @@
         "summary": "Api Root"
       }
     },
-    "/api/aggregate": {
-      "get": {
-        "description": "Run the canonical monthly ``journal_count`` aggregate contract.\n\nThe GUI adapter deliberately forwards one fixed predicate/unit pair. It\nvalidates the returned M16 payload before exposing it so a malformed CLI\nresponse cannot become a fabricated Panel value.",
-        "operationId": "aggregate_api_aggregate_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "from",
-            "required": true,
-            "schema": {
-              "format": "date",
-              "title": "From",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "to",
-            "required": true,
-            "schema": {
-              "format": "date",
-              "title": "To",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Aggregate",
-        "tags": [
-          "aggregate"
-        ]
-      }
-    },
     "/api/ask/health": {
       "get": {
         "description": "Three-state connection status (+channel-disabled) for the ask relay.",
@@ -1956,9 +3946,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Ask Health Api Ask Health Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AskHealthData"
                 }
               }
             },
@@ -1975,14 +3963,44 @@
       "get": {
         "description": "Desktop-only relay to fetch non-secret Orbit companion provider config.",
         "operationId": "get_orbit_config_relay_api_ask_orbit_config_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Expected-Host-Agent-Url",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Host-Agent-Url"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_OrbitCompanionConfig_"
+                }
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Get Orbit Config Relay",
@@ -1993,6 +4011,24 @@
       "put": {
         "description": "Desktop-only relay to persist & hot-reload Orbit companion provider config.",
         "operationId": "put_orbit_config_relay_api_ask_orbit_config_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Expected-Host-Agent-Url",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Host-Agent-Url"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2007,7 +4043,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_OrbitCompanionConfig_"
+                }
               }
             },
             "description": "Successful Response"
@@ -2033,14 +4071,44 @@
       "post": {
         "description": "Desktop-only relay to clear Orbit companion's in-memory conversation sessions.",
         "operationId": "reset_orbit_conversations_relay_api_ask_orbit_reset_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Expected-Host-Agent-Url",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Host-Agent-Url"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_OrbitResetData_"
+                }
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Reset Orbit Conversations Relay",
@@ -2086,148 +4154,6 @@
         "tags": [
           "ask"
         ]
-      }
-    },
-    "/api/attachments/{file_path}": {
-      "get": {
-        "description": "Serve attachment bytes through the CLI attachment media contract.",
-        "operationId": "download_attachment_api_attachments__file_path__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "file_path",
-            "required": true,
-            "schema": {
-              "title": "File Path",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "variant",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Variant"
-            }
-          },
-          {
-            "in": "query",
-            "name": "max_px",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maximum": 4096,
-                  "minimum": 32,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Max Px"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Download Attachment"
-      },
-      "head": {
-        "description": "Serve attachment bytes through the CLI attachment media contract.",
-        "operationId": "download_attachment_api_attachments__file_path__head",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "file_path",
-            "required": true,
-            "schema": {
-              "title": "File Path",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "variant",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Variant"
-            }
-          },
-          {
-            "in": "query",
-            "name": "max_px",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maximum": 4096,
-                  "minimum": 32,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Max Px"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Download Attachment"
       }
     },
     "/api/dashboard": {
@@ -2390,13 +4316,13 @@
         },
         "summary": "Health Check",
         "tags": [
-          "health"
+          "system"
         ]
       }
     },
     "/api/health/data-audit": {
       "get": {
-        "description": "Return CLI ``health --data-audit`` diagnostics.\n\nRead-only data cleanliness report.  GUI-safe per the M2 S1 maintenance\nsurface inventory (section 1.2).",
+        "description": "Return CLI ``health --data-audit --json`` diagnostics.\n\nRead-only data cleanliness report, through the shared diagnostic helper\nso a non-zero CLI exit still surfaces its stdout envelope and returned\npayloads are host-path-scrubbed (relative ``Journals/...`` locators\nkept).  GUI-safe per the M2 S1 maintenance surface inventory (section 1.2).",
         "operationId": "health_data_audit_api_health_data_audit_get",
         "responses": {
           "200": {
@@ -2412,7 +4338,7 @@
         },
         "summary": "Health Data Audit",
         "tags": [
-          "health"
+          "system"
         ]
       }
     },
@@ -2513,89 +4439,6 @@
         ]
       }
     },
-    "/api/index-tree/discover": {
-      "get": {
-        "description": "Return canonical facet menus; host/user chooses values, CLI executes only.",
-        "operationId": "discover_api_index_tree_discover_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "from",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "From"
-            }
-          },
-          {
-            "in": "query",
-            "name": "to",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "To"
-            }
-          },
-          {
-            "in": "query",
-            "name": "facet",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Facet"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Discover",
-        "tags": [
-          "index-tree"
-        ]
-      }
-    },
     "/api/index-tree/ensure": {
       "get": {
         "description": "Ensure Index B freshness or return CLI journal fallback pointers.",
@@ -2655,45 +4498,6 @@
           }
         },
         "summary": "Ensure",
-        "tags": [
-          "index-tree"
-        ]
-      }
-    },
-    "/api/index-tree/navigate": {
-      "post": {
-        "description": "Run deterministic structured navigation over host/user-selected values.",
-        "operationId": "navigate_api_index_tree_navigate_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/backend__routers__index_tree__IndexTreeNavigateRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Navigate",
         "tags": [
           "index-tree"
         ]
@@ -2852,95 +4656,6 @@
         "summary": "Index Verify",
         "tags": [
           "index-diagnostics"
-        ]
-      }
-    },
-    "/api/journals": {
-      "get": {
-        "description": "List recent journals using CLI journal list --recent.",
-        "operationId": "list_journals_api_journals_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 10,
-              "maximum": 50,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIResponse_list_JournalSummary__"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Journals",
-        "tags": [
-          "journals"
-        ]
-      }
-    },
-    "/api/journals/{journal_id}": {
-      "get": {
-        "description": "Read a single journal entry by ID through the stable CLI journal contract.",
-        "operationId": "get_journal_api_journals__journal_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "journal_id",
-            "required": true,
-            "schema": {
-              "title": "Journal Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIResponse_JournalDetail_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Journal",
-        "tags": [
-          "journals"
         ]
       }
     },
@@ -3205,43 +4920,29 @@
     "/api/public-link/stop": {
       "post": {
         "operationId": "stop_public_link_api_public_link_stop_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Stop Public Link",
-        "tags": [
-          "public-link"
-        ]
-      }
-    },
-    "/api/search": {
-      "post": {
-        "description": "Search journals via CLI search command.",
-        "operationId": "search_journals_api_search_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SearchRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIResponse_SearchResponse_"
-                }
               }
             },
             "description": "Successful Response"
@@ -3257,9 +4958,9 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Search Journals",
+        "summary": "Stop Public Link",
         "tags": [
-          "search"
+          "public-link"
         ]
       }
     },
@@ -3271,7 +4972,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_SystemConfigData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -3299,7 +5002,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_SystemConfigData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -3361,7 +5066,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_BriefData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -3403,7 +5110,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_BriefHeatmapData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -3442,7 +5151,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_FragmentCaptureData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -3481,7 +5192,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_JournalCaptureData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -3532,7 +5245,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_dict_str__Any__"
+                }
               }
             },
             "description": "Successful Response"
@@ -3583,7 +5298,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_dict_str__Any__"
+                }
               }
             },
             "description": "Successful Response"
@@ -3634,7 +5351,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_JournalDeleteData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -3675,7 +5394,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_JournalDeleteData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -3725,7 +5446,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_dict_str__Any__"
+                }
               }
             },
             "description": "Successful Response"
@@ -3783,7 +5506,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_JournalRestoreData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -3960,7 +5685,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_dict_str__Any__"
+                }
               }
             },
             "description": "Successful Response"
@@ -4000,7 +5727,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_ReaderBatchGetData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -4055,7 +5784,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_ReaderDeletedEntriesData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -4136,7 +5867,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_dict_str__Any__"
+                }
               }
             },
             "description": "Successful Response"
@@ -4176,7 +5909,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_dict_str__Any__"
+                }
               }
             },
             "description": "Successful Response"
@@ -4263,7 +5998,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_ReaderDigestsData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -4344,7 +6081,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_ReaderEntriesData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -4408,7 +6147,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_ReaderJournalData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -4437,7 +6178,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_RemoteChannelsData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -4466,7 +6209,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_RemotePairData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -4495,7 +6240,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_RemoteRevokeData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -4568,7 +6315,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_IndexTreeData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -4598,7 +6347,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/backend__features__search__router__IndexTreeNavigateRequest"
+                "$ref": "#/components/schemas/IndexTreeNavigateRequest"
               }
             }
           },
@@ -4608,7 +6357,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_IndexTreeData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -4648,7 +6399,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_SearchQueryData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -4678,7 +6431,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_SystemHandshakeData_"
+                }
               }
             },
             "description": "Successful Response"
@@ -4708,7 +6463,7 @@
         },
         "summary": "Version Check",
         "tags": [
-          "health"
+          "system"
         ]
       }
     },

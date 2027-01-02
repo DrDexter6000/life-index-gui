@@ -18,6 +18,9 @@ MIN_CLI_REPO_VERSION = "2.1.0"
 
 SCHEMA_HEALTH = "m16.health.v0"
 SCHEMA_JOURNAL = "m16.journal.v1"
+#: The read-only ``journal get`` CLI envelope (host-agent evidence reads);
+#: writes use the newer :data:`SCHEMA_JOURNAL`.
+SCHEMA_JOURNAL_GET = "m16.journal.v0"
 SCHEMA_DIGEST = "m16.digest.v1"
 SCHEMA_BRIEF = "brief.v1"
 SCHEMA_ATTACHMENT_MEDIA = "m17.attachment-media.v1"

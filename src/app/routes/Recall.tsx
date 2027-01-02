@@ -556,8 +556,8 @@ export default function Recall() {
         data-testid="host-agent-thinking-collapsible"
       >
         <summary
-          className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--color-muted)] transition-colors duration-300 hover:text-[var(--color-secondary)]"
-          style={{ fontFamily: 'var(--font-order)', letterSpacing: '0.08em', textTransform: 'uppercase' }}
+          className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--color-muted)] transition-colors duration-300 hover:text-[var(--color-secondary)] font-order"
+          style={{ letterSpacing: '0.08em', textTransform: 'uppercase' }}
         >
           <span
             className="material-symbols-outlined text-base transition-transform duration-300 group-open:rotate-90"
@@ -572,8 +572,7 @@ export default function Recall() {
           </span>
         </summary>
         <pre
-          className="mt-2 border-l border-[var(--color-hairline)] pl-3 whitespace-pre-wrap text-xs leading-relaxed text-[var(--color-muted)]"
-          style={{ fontFamily: 'var(--font-order)' }}
+          className="mt-2 border-l border-[var(--color-hairline)] pl-3 whitespace-pre-wrap text-xs leading-relaxed text-[var(--color-muted)] font-order"
         >
           {displayBody}
         </pre>
@@ -630,11 +629,10 @@ export default function Recall() {
           onClick={handleAgentQuerySubmit}
           disabled={!agentQueryText.trim() || agentBusy}
           data-action-state={agentBusy ? 'pending' : 'idle'}
-          className="li-action-btn shrink-0 cursor-pointer whitespace-nowrap px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 sm:px-5"
+          className="li-action-btn shrink-0 cursor-pointer whitespace-nowrap px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 sm:px-5 font-control"
           style={{
             background: 'transparent',
             color: agentQueryText.trim() || isAgentFocused ? 'var(--color-cyan)' : 'var(--color-muted)',
-            fontFamily: 'var(--font-control)',
             letterSpacing: '0.08em',
             textTransform: 'uppercase',
           }}
@@ -647,8 +645,8 @@ export default function Recall() {
             type="button"
             aria-label={t('hostAgentQueryCancel')}
             onClick={hostStream.cancel}
-            className="shrink-0 cursor-pointer whitespace-nowrap px-2.5 py-1.5 text-xs font-medium text-[var(--color-muted)] transition-colors duration-300 hover:text-[var(--color-primary)] sm:px-3"
-            style={{ fontFamily: 'var(--font-control)', letterSpacing: '0.08em', textTransform: 'uppercase' }}
+            className="shrink-0 cursor-pointer whitespace-nowrap px-2.5 py-1.5 text-xs font-medium text-[var(--color-muted)] transition-colors duration-300 hover:text-[var(--color-primary)] sm:px-3 font-control"
+            style={{ letterSpacing: '0.08em', textTransform: 'uppercase' }}
             data-testid="agent-cancel"
           >
             {t('hostAgentQueryCancel')}
@@ -656,9 +654,8 @@ export default function Recall() {
         )}
       </div>
       <p
-        className="mt-1.5 px-3 text-xs leading-relaxed text-[var(--color-muted)] sm:px-5"
+        className="mt-1.5 px-3 text-xs leading-relaxed text-[var(--color-muted)] sm:px-5 font-order"
         data-testid="agent-input-hint"
-        style={{ fontFamily: 'var(--font-order)' }}
       >
         {t('recallAgentInputHint')}
       </p>
@@ -746,11 +743,10 @@ export default function Recall() {
           aria-label={t('searchSubmit')}
           onClick={handleSubmit}
           disabled={!inputValue.trim()}
-          className="shrink-0 cursor-pointer whitespace-nowrap px-3 py-1.5 text-xs font-medium transition-colors duration-300 disabled:cursor-not-allowed disabled:opacity-40 sm:px-5"
+          className="shrink-0 cursor-pointer whitespace-nowrap px-3 py-1.5 text-xs font-medium transition-colors duration-300 disabled:cursor-not-allowed disabled:opacity-40 sm:px-5 font-control"
           style={{
             background: 'transparent',
             color: inputValue.trim() || isFocused ? 'var(--color-gold)' : 'var(--color-muted)',
-            fontFamily: 'var(--font-control)',
             letterSpacing: '0.08em',
             textTransform: 'uppercase',
           }}
@@ -768,7 +764,7 @@ export default function Recall() {
         data-testid="recall-fixed-controls"
       >
         <section className="li-page-header">
-          <h1 className="li-page-title" style={{ fontFamily: 'var(--font-divine)' }}>
+          <h1 className="li-page-title font-divine">
             {title}
           </h1>
         </section>
@@ -792,9 +788,8 @@ export default function Recall() {
               aria-selected={activeTab === 'keyword'}
               data-testid="tab-keyword"
               data-sliding-active={activeTab === 'keyword' ? 'true' : undefined}
-              className="relative z-10 cursor-pointer rounded-full px-4 py-2 text-xs font-medium transition-colors duration-300"
+              className="relative z-10 cursor-pointer rounded-full px-4 py-2 text-xs font-medium transition-colors duration-300 font-control"
               style={{
-                fontFamily: 'var(--font-control)',
                 letterSpacing: '0.08em',
                 textTransform: 'uppercase',
                 color: activeTab === 'keyword' ? 'var(--color-gold)' : 'var(--color-muted)',
@@ -809,9 +804,8 @@ export default function Recall() {
               aria-selected={activeTab === 'digest'}
               data-testid="tab-digest"
               data-sliding-active={activeTab === 'digest' ? 'true' : undefined}
-              className="relative z-10 cursor-pointer rounded-full px-4 py-2 text-xs font-medium transition-colors duration-300"
+              className="relative z-10 cursor-pointer rounded-full px-4 py-2 text-xs font-medium transition-colors duration-300 font-control"
               style={{
-                fontFamily: 'var(--font-control)',
                 letterSpacing: '0.08em',
                 textTransform: 'uppercase',
                 color: activeTab === 'digest' ? 'var(--color-gold)' : 'var(--color-muted)',
@@ -827,9 +821,8 @@ export default function Recall() {
               data-testid="tab-agent"
               data-agent-ready={agentReady ? 'true' : 'false'}
               data-sliding-active={activeTab === 'agent' ? 'true' : undefined}
-              className="relative z-10 inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-colors duration-300"
+              className="relative z-10 inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-colors duration-300 font-control"
               style={{
-                fontFamily: 'var(--font-control)',
                 letterSpacing: '0.08em',
                 textTransform: 'uppercase',
                 color: activeTab === 'agent' ? 'var(--color-gold)' : 'var(--color-muted)',
@@ -866,11 +859,11 @@ export default function Recall() {
               <button
                 type="button"
                 data-testid="recall-filter-toggle"
-                className="li-ghost-btn inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs"
+                className="li-ghost-btn inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-control"
                 data-active={filtersOpen ? 'true' : 'false'}
                 aria-expanded={filtersOpen}
                 onClick={() => setFiltersOpen((open) => !open)}
-                style={{ fontFamily: 'var(--font-control)', letterSpacing: '0.08em', textTransform: 'uppercase' }}
+                style={{ letterSpacing: '0.08em', textTransform: 'uppercase' }}
               >
                 <span className="material-symbols-outlined text-base">tune</span>
                 <span>{t('recallFilterToggle')}</span>
@@ -889,8 +882,7 @@ export default function Recall() {
                       key={clear.join()}
                       type="button"
                       onClick={() => changeFilters(Object.fromEntries(clear.map((key) => [key, null])))}
-                      className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs ${tone}`}
-                      style={{ fontFamily: 'var(--font-order)' }}
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs ${tone} font-order`}
                     >
                       <span>{label}</span>
                       <span aria-hidden="true">×</span>
@@ -937,8 +929,7 @@ export default function Recall() {
                                 selected
                                   ? 'border-[var(--color-gold)] text-[var(--color-gold)]'
                                   : 'border-transparent text-[var(--color-muted)] hover:text-[var(--color-primary)]'
-                              }`}
-                              style={{ fontFamily: 'var(--font-control)' }}
+                              } font-control`}
                             >
                               {kindText}
                             </button>
@@ -954,8 +945,7 @@ export default function Recall() {
                             hasAttachmentsFilter
                               ? 'border-[var(--color-cyan)] text-[var(--color-cyan)]'
                               : 'border-transparent text-[var(--color-muted)] hover:text-[var(--color-primary)]'
-                          }`}
-                          style={{ fontFamily: 'var(--font-control)' }}
+                          } font-control`}
                         >
                           <span className="material-symbols-outlined text-sm leading-none" aria-hidden="true">
                             attach_file
@@ -1004,8 +994,7 @@ export default function Recall() {
                                       selected
                                         ? 'border-[var(--color-gold)] text-[var(--color-gold)]'
                                         : 'border-transparent text-[var(--color-secondary)] hover:text-[var(--color-primary)]'
-                                    }`}
-                                    style={{ fontFamily: 'var(--font-order)' }}
+                                    } font-order`}
                                   >
                                     <span>#{getTopicName(item.value, lang)}</span>
                                     <span className="ml-1 opacity-55">{item.count}</span>
@@ -1031,8 +1020,7 @@ export default function Recall() {
                                       selected
                                         ? 'border-[var(--color-cyan)] text-[var(--color-cyan)]'
                                         : 'border-transparent text-[var(--color-secondary)] hover:text-[var(--color-primary)]'
-                                    }`}
-                                    style={{ fontFamily: 'var(--font-order)' }}
+                                    } font-order`}
                                   >
                                     <span>{item.value}</span>
                                     <span className="ml-1 opacity-55">{item.count}</span>
@@ -1098,19 +1086,18 @@ export default function Recall() {
                   <span className="material-symbols-outlined mb-3 block text-3xl text-[var(--color-coral)]">error_outline</span>
                   <p className="mb-2 text-sm text-[var(--color-primary)]">{t('loadFailed')}</p>
                   <p className="mb-4 text-xs text-[var(--color-secondary)]">
-                    {keywordQuery.error && 'code' in keywordQuery.error && typeof keywordQuery.error.code === 'string' && keywordQuery.error.code !== 'HTTP_ERROR'
+                    {keywordQuery.error && 'code' in keywordQuery.error && typeof keywordQuery.error.code === 'string'
                       ? getErrorMessage(keywordQuery.error as { code?: string; message?: string })
                       : t('checkNetwork')}
                   </p>
                   <button
                     type="button"
                     onClick={handleKeywordRetry}
-                    className="cursor-pointer rounded-full px-5 py-2 text-xs font-medium transition-colors duration-300 hover:border-white/25 hover:text-[var(--color-primary)]"
+                    className="cursor-pointer rounded-full px-5 py-2 text-xs font-medium transition-colors duration-300 hover:border-white/25 hover:text-[var(--color-primary)] font-control"
                     style={{
                       background: 'transparent',
                       color: 'var(--color-muted)',
                       border: '1px solid rgba(255, 255, 255, 0.08)',
-                      fontFamily: 'var(--font-control)',
                       letterSpacing: '0.08em',
                       textTransform: 'uppercase',
                     }}
@@ -1126,7 +1113,7 @@ export default function Recall() {
                   <div className="mb-3 flex justify-center">
                     <CelestialLoader size="md" />
                   </div>
-                  <p className="text-sm text-[var(--color-secondary)]" style={{ fontFamily: 'var(--font-order)' }}>{t('loading')}</p>
+                  <p className="text-sm text-[var(--color-secondary)] font-order">{t('loading')}</p>
                 </div>
               )}
 
@@ -1145,7 +1132,7 @@ export default function Recall() {
               {keywordStatus === 'idle' && (
                 <div className="py-10 text-center" data-testid="keyword-idle">
                   <span className="material-symbols-outlined mb-3 block text-3xl text-[var(--color-secondary)]">search</span>
-                  <p className="text-sm text-[var(--color-secondary)]" style={{ fontFamily: 'var(--font-order)' }}>{t('recallSubtitle')}</p>
+                  <p className="text-sm text-[var(--color-secondary)] font-order">{t('recallSubtitle')}</p>
                 </div>
               )}
 
@@ -1179,7 +1166,7 @@ export default function Recall() {
                 const nextLimit = total > fetchedCount && KEYWORD_LIMIT_STEPS.find((step) => step > listLimit);
                 return (
                   <div className="mt-6 text-center" data-testid="keyword-results-more">
-                    <p className="mb-3 text-xs text-[var(--color-muted)]" data-testid="keyword-results-total" style={{ fontFamily: 'var(--font-order)' }}>
+                    <p className="mb-3 text-xs text-[var(--color-muted)] font-order" data-testid="keyword-results-total">
                       {total > fetchedCount
                         ? t('recallResultsShownTotal', { shown: fetchedCount, total })
                         : t('recallResultsTotal', { total: fetchedCount })}
@@ -1189,12 +1176,11 @@ export default function Recall() {
                         type="button"
                         onClick={() => showMore(nextLimit)}
                         data-testid="keyword-load-more"
-                        className="cursor-pointer rounded-full px-5 py-2 text-xs font-medium transition-colors duration-300 hover:border-white/25 hover:text-[var(--color-primary)]"
+                        className="cursor-pointer rounded-full px-5 py-2 text-xs font-medium transition-colors duration-300 hover:border-white/25 hover:text-[var(--color-primary)] font-control"
                         style={{
                           background: 'transparent',
                           color: 'var(--color-muted)',
                           border: '1px solid rgba(255, 255, 255, 0.08)',
-                          fontFamily: 'var(--font-control)',
                           letterSpacing: '0.08em',
                           textTransform: 'uppercase',
                         }}
@@ -1212,8 +1198,7 @@ export default function Recall() {
                 return (
                   <details
                     data-testid="keyword-search-warnings"
-                    className="mt-6 text-xs text-[var(--color-muted)]"
-                    style={{ fontFamily: 'var(--font-order)' }}
+                    className="mt-6 text-xs text-[var(--color-muted)] font-order"
                   >
                     <summary className="cursor-pointer select-none opacity-75 transition-opacity hover:opacity-100">
                       {t('archivesWarningsTitle')} ({visibleWarnings.length})
@@ -1232,7 +1217,7 @@ export default function Recall() {
         {activeTab === 'digest' && (
           <div className="li-workbench" data-testid="digest-tab-panel" aria-live="polite">
             <div className="mb-6 border-y border-white/[0.08] px-2 py-4 sm:px-5">
-              <p className="mb-3 text-xs text-[var(--color-secondary)]" style={{ fontFamily: 'var(--font-order)' }}>
+              <p className="mb-3 text-xs text-[var(--color-secondary)] font-order">
                 {t('recallDigestSubtitle')}
               </p>
               <div className="grid grid-cols-2 gap-6 max-sm:grid-cols-1 max-sm:gap-4">
@@ -1263,7 +1248,7 @@ export default function Recall() {
                 <div className="mb-3 flex justify-center">
                   <CelestialLoader size="md" />
                 </div>
-                <p className="text-sm text-[var(--color-secondary)]" style={{ fontFamily: 'var(--font-order)' }}>
+                <p className="text-sm text-[var(--color-secondary)] font-order">
                   {t('loading')}
                 </p>
               </div>
@@ -1277,8 +1262,7 @@ export default function Recall() {
                   type="button"
                   onClick={() => digestListQuery.refetch()}
                   data-testid="digest-retry"
-                  className="cursor-pointer rounded-full border border-white/[0.1] px-5 py-2 text-xs uppercase tracking-wider text-[var(--color-muted)] transition-colors hover:border-white/25 hover:text-[var(--color-primary)]"
-                  style={{ fontFamily: 'var(--font-control)' }}
+                  className="cursor-pointer rounded-full border border-white/[0.1] px-5 py-2 text-xs uppercase tracking-wider text-[var(--color-muted)] transition-colors hover:border-white/25 hover:text-[var(--color-primary)] font-control"
                 >
                   {t('retry')}
                 </button>
@@ -1300,7 +1284,7 @@ export default function Recall() {
 
             {digestStatus === 'success' && digestListQuery.data && digestListQuery.data.total > digestResults.length && (
               <div className="mt-6 text-center" data-testid="digest-results-more">
-                <p className="mb-3 text-xs text-[var(--color-muted)]" data-testid="digest-results-total" style={{ fontFamily: 'var(--font-order)' }}>
+                <p className="mb-3 text-xs text-[var(--color-muted)] font-order" data-testid="digest-results-total">
                   {t('recallResultsShownTotal', { shown: digestResults.length, total: digestListQuery.data.total })}
                 </p>
                 {KEYWORD_LIMIT_STEPS.find((step) => step > listLimit) && (
@@ -1311,8 +1295,7 @@ export default function Recall() {
                       if (nextLimit) showMore(nextLimit);
                     }}
                     data-testid="digest-load-more"
-                    className="cursor-pointer rounded-full border border-white/[0.08] px-5 py-2 text-xs font-medium uppercase tracking-wider text-[var(--color-muted)] transition-colors hover:border-white/25 hover:text-[var(--color-primary)]"
-                    style={{ fontFamily: 'var(--font-control)' }}
+                    className="cursor-pointer rounded-full border border-white/[0.08] px-5 py-2 text-xs font-medium uppercase tracking-wider text-[var(--color-muted)] transition-colors hover:border-white/25 hover:text-[var(--color-primary)] font-control"
                   >
                     {t('recallLoadMore')}
                   </button>
@@ -1329,7 +1312,7 @@ export default function Recall() {
               <div className="mb-4 flex justify-center py-8">
                 <CelestialLoader size="md" />
               </div>
-              <p className="text-sm text-[var(--color-secondary)]" style={{ fontFamily: 'var(--font-order)' }}>
+              <p className="text-sm text-[var(--color-secondary)] font-order">
                 {t('hostAgentHealthLoading')}
               </p>
             </div>
@@ -1341,7 +1324,7 @@ export default function Recall() {
                 hub
               </span>
               <p className="li-panel-kicker mb-1">ORBIT AI+</p>
-              <h2 className="li-panel-title mb-2 text-lg" style={{ fontFamily: 'var(--font-divine)' }}>
+              <h2 className="li-panel-title mb-2 text-lg font-divine!">
                 {t('recallOrbitOfflineTitle')}
               </h2>
               <p className="mx-auto mb-6 max-w-md text-sm leading-relaxed text-[var(--color-secondary)]">
@@ -1351,8 +1334,7 @@ export default function Recall() {
                 <Link
                   to="/maintenance/host-agent"
                   data-testid="agent-offline-guide-link"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-cyan)]/35 px-5 py-2.5 text-xs uppercase tracking-wider text-[var(--color-cyan)] transition-colors duration-300 hover:border-[var(--color-gold)]/50 hover:text-[var(--color-gold)]"
-                  style={{ fontFamily: 'var(--font-control)' }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-cyan)]/35 px-5 py-2.5 text-xs uppercase tracking-wider text-[var(--color-cyan)] transition-colors duration-300 hover:border-[var(--color-gold)]/50 hover:text-[var(--color-gold)] font-control"
                 >
                   <span>{t('orbitConnectGuideLink')}</span>
                   <span aria-hidden="true">→</span>
@@ -1360,8 +1342,7 @@ export default function Recall() {
                 <button
                   type="button"
                   onClick={() => switchTab('keyword')}
-                  className="cursor-pointer rounded-full border border-white/10 px-5 py-2.5 text-xs uppercase tracking-wider text-[var(--color-muted)] transition-colors duration-300 hover:border-white/25 hover:text-[var(--color-primary)]"
-                  style={{ fontFamily: 'var(--font-control)' }}
+                  className="cursor-pointer rounded-full border border-white/10 px-5 py-2.5 text-xs uppercase tracking-wider text-[var(--color-muted)] transition-colors duration-300 hover:border-white/25 hover:text-[var(--color-primary)] font-control"
                 >
                   {t('recallBackToKeyword')}
                 </button>

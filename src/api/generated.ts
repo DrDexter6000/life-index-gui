@@ -16,10 +16,21 @@ export interface ApiEnvelope<T> {
   ok: boolean;
   data: T | null;
   error: ApiErrorPayload | null;
-  meta?: Record<string, unknown>;
+  meta?: Record<string, unknown> | null;
 }
 
 // ── Component schemas referenced by the GUI 1.0 surface ───────────────────
+
+/**
+ * Ask relay connection status: a bare payload WITHOUT the API envelope.
+ */
+export interface AskHealthData {
+  configured: boolean;
+  ready: boolean;
+  reason?: string;
+  runtime?: unknown;
+  state: "ready" | "not_configured" | "configured_unreachable" | "disabled_on_channel";
+}
 
 export interface AskStreamRequest {
   context?: Record<string, unknown>;
@@ -83,6 +94,35 @@ export interface Body_edit_journal_with_files_api_v1_journals__journal_id__edit_
 }
 
 /**
+ * ``brief.v1`` payload verbatim plus the derived ``incomplete_sections``.
+ */
+export interface BriefData {
+  incomplete_sections: string[];
+  schema_version: string;
+  [key: string]: unknown;
+}
+
+/**
+ * Projected aggregate buckets (days without a bucket are absent).
+ */
+export interface BriefHeatmapData {
+  active_days: number;
+  days: BriefHeatmapDay[];
+  month: string;
+  since: string;
+  total_days_in_month: number;
+  until: string;
+}
+
+/**
+ * One CLI-reported day bucket.
+ */
+export interface BriefHeatmapDay {
+  count: number;
+  date: string;
+}
+
+/**
  * Optimistic-concurrency digest link mutation request.
  */
 export interface DigestLinkRequest {
@@ -93,8 +133,46 @@ export interface DigestLinkRequest {
   remove?: string[];
 }
 
+/**
+ * ``POST /v1/fragments`` payload.
+ */
+export interface FragmentCaptureData {
+  attachment_exif: unknown[];
+  attachments: unknown[];
+  date: string | null;
+  dedupe_check: string;
+  dedupe_unreadable_count: number;
+  dedupe_warning: string | null;
+  deduplicated: boolean;
+  deleted: boolean;
+  expressed_at: string | null;
+  id: string | number | null;
+  index_status: string | null;
+  ingested_at: string | null;
+  rel_path: string | null;
+  retained_attachment_count: number;
+  stored_text: string | null;
+  unapplied_attachments: string[];
+  unapplied_attachments_count: number;
+  warnings: unknown[] | string;
+  write_outcome: string | null;
+  [key: string]: unknown;
+}
+
 export interface HTTPValidationError {
   detail?: ValidationError[];
+}
+
+/**
+ * index-tree discover / navigate payload (``m31.index_tree.v1``), verbatim.
+ */
+export interface IndexTreeData {
+  command?: string;
+  data?: IndexTreeInnerData;
+  generated_at?: string;
+  schema_version: string;
+  success?: boolean;
+  [key: string]: unknown;
 }
 
 /**
@@ -106,12 +184,45 @@ export interface IndexTreeFilter {
 }
 
 /**
+ * Inner ``data`` object of an ``m31.index_tree.v1`` CLI payload.
+ */
+export interface IndexTreeInnerData {
+  digests?: Record<string, unknown>[];
+  entries?: Record<string, unknown>[];
+  entry_pointers?: string[];
+  facets?: Record<string, unknown>;
+  freshness?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/**
  * Body of ``POST /v1/search/index-tree/navigate``.
  */
 export interface IndexTreeNavigateRequest {
   date_from?: string | null;
   date_to?: string | null;
   filters?: IndexTreeFilter[];
+}
+
+/**
+ * ``POST /v1/journals`` payload (Save-First).
+ */
+export interface JournalCaptureData {
+  attachments_failed_count: number;
+  attachments_processed: unknown[];
+  confirmation: unknown;
+  confirmation_message: string | null;
+  id: string | number | null;
+  index_status: string | null;
+  journal_path: string | null;
+  location_auto_filled: boolean | null;
+  needs_confirmation: boolean | string | null;
+  rel_path: string | null;
+  related_candidates: unknown[] | Record<string, unknown> | null;
+  retained_attachment_count: number;
+  weather_auto_filled: boolean | null;
+  write_outcome: string | null;
+  [key: string]: unknown;
 }
 
 /**
@@ -128,6 +239,60 @@ export interface JournalConfirmPayload {
  */
 export interface JournalDeleteApplyPayload {
   expected_sha256: string;
+}
+
+/**
+ * An attachment that stays because something else still uses it.
+ */
+export interface JournalDeleteAttachmentKept {
+  reason: string;
+  rel_path: string;
+  used_by?: string[];
+  [key: string]: unknown;
+}
+
+/**
+ * Attachment impact of a delete.
+ */
+export interface JournalDeleteAttachments {
+  kept?: JournalDeleteAttachmentKept[];
+  moves?: string[];
+  [key: string]: unknown;
+}
+
+/**
+ * CLI delete preview / apply payload.
+ */
+export interface JournalDeleteData {
+  applied?: boolean;
+  attachments?: JournalDeleteAttachments;
+  date?: string | null;
+  deleted_at?: string | null;
+  display_label?: string | null;
+  dry_run?: boolean;
+  entry_kind?: string;
+  file_sha256?: string | null;
+  id?: string | null;
+  index_status?: string | null;
+  recoverable?: boolean;
+  referenced_by?: JournalDeleteReference[];
+  rel_path: string;
+  restore_command?: string | null;
+  side_effects?: Record<string, unknown>[];
+  side_effects_status?: string | null;
+  title?: string | null;
+  unreadable_paths?: string[];
+  write_outcome?: string | null;
+  [key: string]: unknown;
+}
+
+/**
+ * An entry that links to the one being deleted.
+ */
+export interface JournalDeleteReference {
+  entry_kind: string;
+  rel_path: string;
+  [key: string]: unknown;
 }
 
 /**
@@ -155,10 +320,45 @@ export interface JournalEditPayload {
 }
 
 /**
+ * CLI restore payload.
+ */
+export interface JournalRestoreData {
+  applied?: boolean;
+  attachments?: string[];
+  date?: string | null;
+  display_label?: string | null;
+  dry_run?: boolean;
+  entry_kind?: string;
+  id?: string | null;
+  index_status?: string | null;
+  missing_attachments?: string[];
+  rel_path: string;
+  side_effects?: Record<string, unknown>[];
+  side_effects_status?: string | null;
+  title?: string | null;
+  write_outcome?: string | null;
+  [key: string]: unknown;
+}
+
+/**
  * Restore payload; defaults to ``apply`` (``dry_run=False``).
  */
 export interface JournalRestorePayload {
   dry_run?: boolean;
+}
+
+/**
+ * Non-secret Orbit companion provider config, relayed verbatim.
+ */
+export interface OrbitCompanionConfig {
+  api_key_set: boolean;
+  base_url: string;
+  config_path?: string;
+  model: string;
+  provider: string;
+  provider_configured: boolean;
+  reasoning_effort?: string;
+  [key: string]: unknown;
 }
 
 export interface OrbitConfigRelayRequest {
@@ -170,10 +370,151 @@ export interface OrbitConfigRelayRequest {
   reasoning_effort?: string;
 }
 
+/**
+ * Result of clearing Orbit's in-memory conversations, relayed verbatim.
+ */
+export interface OrbitResetData {
+  cleared?: boolean | number;
+  [key: string]: unknown;
+}
+
+export type ReaderBacklinkState = "index_missing" | "empty" | "linked";
+
+/**
+ * CLI batch payload; every item gains ``backlink_state``.
+ */
+export interface ReaderBatchGetData {
+  items: ReaderJournalEntry[];
+  [key: string]: unknown;
+}
+
+/**
+ * Recoverable deleted entries in reverse delete order.
+ */
+export interface ReaderDeletedEntriesData {
+  has_more: boolean;
+  items: Record<string, unknown>[];
+  sort: string;
+  total_found: number;
+  total_matches: number;
+}
+
+/**
+ * One page of day digests.
+ */
+export interface ReaderDigestsData {
+  has_more: boolean;
+  items: Record<string, unknown>[];
+  limit: number;
+  offset: number;
+  scan: unknown;
+  total: number;
+}
+
+/**
+ * Recent items plus month-scoped digests.
+ */
+export interface ReaderEntriesData {
+  digests: Record<string, unknown>[];
+  has_more: boolean;
+  items: Record<string, unknown>[];
+  sort: unknown;
+  total_matches: number;
+}
+
+/**
+ * CLI journal dict plus the derived ``backlink_state``.
+ */
+export interface ReaderJournalData {
+  backlink_state: ReaderBacklinkState;
+  [key: string]: unknown;
+}
+
+/**
+ * CLI journal entry annotated with the derived backlink classification.
+ */
+export interface ReaderJournalEntry {
+  backlink_state: ReaderBacklinkState;
+  [key: string]: unknown;
+}
+
+/**
+ * Capabilities of one transport channel.
+ */
+export interface RemoteChannelInfo {
+  available: boolean;
+  https_url?: string | null;
+  note: string;
+  recommended: boolean;
+  serve_configured?: boolean;
+  supports_ai_plus: boolean;
+  supports_pwa: boolean;
+}
+
+/**
+ * Transport channel capability matrix.
+ */
+export interface RemoteChannelsData {
+  cloudflare_quick_tunnel: RemoteChannelInfo;
+  custom_https: RemoteChannelInfo;
+  session_summary: RemoteSessionSummary;
+  tailscale_serve: RemoteChannelInfo;
+}
+
+/**
+ * One-time pairing code plus QR handoff.
+ */
+export interface RemotePairData {
+  active_sessions: number;
+  channel: "tailscale_serve" | "custom_https";
+  code_ttl_seconds: number;
+  /**
+   * Code expiry as Unix epoch seconds.
+   */
+  expires_at: number;
+  one_time_code: string;
+  origin: string;
+  pairing_url: string;
+  qr_data_url: string;
+}
+
 export interface RemotePairRequest {
   channel: "tailscale_serve" | "custom_https";
   code_ttl_seconds?: number;
   custom_origin?: string | null;
+}
+
+/**
+ * Pending codes cleared and sessions revoked.
+ */
+export interface RemoteRevokeData {
+  revoked: true;
+  revoked_codes: number;
+  revoked_sessions: number;
+}
+
+/**
+ * Live RemoteSession counters from the shared session store.
+ */
+export interface RemoteSessionSummary {
+  active_codes: number;
+  active_sessions: number;
+}
+
+/**
+ * Projected compact search payload.
+ */
+export interface SearchQueryData {
+  compact?: true;
+  entity_expansion?: unknown;
+  has_more: boolean;
+  meta?: unknown;
+  no_confident_match?: boolean;
+  outside_filters?: unknown;
+  results: SearchQueryResultEntry[];
+  total: number;
+  total_matches: number;
+  warnings?: unknown;
 }
 
 /**
@@ -195,11 +536,86 @@ export interface SearchQueryRequest {
 }
 
 /**
+ * One compact result: exactly the ``_ENTRY_FIELDS`` projection.
+ */
+export interface SearchQueryResultEntry {
+  abstract?: unknown;
+  attachment_count?: number | null;
+  confidence?: string | number | null;
+  date?: unknown;
+  display_label?: string | null;
+  entry_kind?: unknown;
+  id?: unknown;
+  location?: unknown;
+  match_level?: string | null;
+  matched_in?: string[];
+  matched_wordings?: string[];
+  moods?: unknown;
+  people?: unknown;
+  project?: unknown;
+  rel_path?: unknown;
+  snippet?: unknown;
+  tags?: unknown;
+  title?: unknown;
+  topics?: unknown;
+}
+
+/**
+ * Desktop-only GUI runtime configuration posture.
+ */
+export interface SystemConfigData {
+  host_agent_configured: boolean;
+  host_agent_url: string | null;
+  listener_mode: "desktop" | "remote";
+  remote_ai_disabled: boolean;
+}
+
+/**
  * Desktop-only runtime update for the configured external Host Agent URL.
  */
 export interface SystemConfigUpdateRequest {
   host_agent_url?: string | null;
 }
+
+/**
+ * Additive CLI subcommands probed through ``--help``.
+ */
+export interface SystemHandshakeCapabilities {
+  journal_delete?: boolean;
+  [key: string]: unknown;
+}
+
+/**
+ * CLI startup handshake result (reader-first: version, then health).
+ */
+export interface SystemHandshakeData {
+  capabilities?: SystemHandshakeCapabilities;
+  checks: Record<string, unknown>[];
+  cli_available: boolean;
+  compatible: boolean;
+  error: SystemHandshakeErrorDetail | null;
+  health: Record<string, unknown> | null;
+  health_status: "healthy" | "degraded" | "unhealthy" | null;
+  minimum_repo_version: string;
+  onboarding_schema_version: string | null;
+  package_version: string | null;
+  repo_version: string | null;
+  status: SystemHandshakeStatus;
+  upgrade_required: boolean;
+}
+
+/**
+ * ``run_handshake()`` terminal or health-probe error.
+ */
+export interface SystemHandshakeErrorDetail {
+  code: string;
+  detail?: string;
+  message: string;
+  returncode?: number;
+  [key: string]: unknown;
+}
+
+export type SystemHandshakeStatus = "ok" | "degraded" | "incompatible" | "unavailable" | "unhealthy";
 
 export interface ValidationError {
   ctx?: Record<string, unknown>;
@@ -208,6 +624,20 @@ export interface ValidationError {
   msg: string;
   type: string;
 }
+
+// ── Free-form response payloads (named per operation) ──────────────────────
+
+/** PUT /api/v1/journals/{journal_id}, POST /api/v1/journals/{journal_id}/confirm: payload passed through verbatim. */
+export type JournalMutationData = Record<string, unknown>;
+
+/** GET /api/v1/media/inspect/{file_path}: payload passed through verbatim. */
+export type MediaInspectData = Record<string, unknown>;
+
+/** GET /api/v1/reader/digest: payload passed through verbatim. */
+export type ReaderDigestData = Record<string, unknown>;
+
+/** POST /api/v1/reader/digest/link: payload passed through verbatim. */
+export type ReaderDigestLinkData = Record<string, unknown>;
 
 // ── V1 endpoint table ──────────────────────────────────────────────────────
 
@@ -295,13 +725,26 @@ export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details?: Record<string, unknown>;
+  /**
+   * Who authored the failure: 'host-agent' for an error frame inside a live
+   * stream (its message is meant for the reader), 'api' for a backend error
+   * envelope, 'transport' when no usable answer arrived.
+   */
+  readonly source?: 'transport' | 'host-agent' | 'api';
 
-  constructor(message: string, status: number, code: string, details?: Record<string, unknown>) {
+  constructor(
+    message: string,
+    status: number,
+    code: string,
+    details?: Record<string, unknown>,
+    source?: 'transport' | 'host-agent' | 'api',
+  ) {
     super(message);
     this.name = 'ApiClientError';
     this.status = status;
     this.code = code;
     this.details = details;
+    this.source = source;
   }
 }
 
@@ -310,26 +753,58 @@ function apiClientErrorFrom(
   envelope: Record<string, unknown> | null,
 ): ApiClientError {
   const error = envelope?.error;
-  if (isRecord(error) && typeof error.code === 'string' && typeof error.message === 'string') {
+  if (isRecord(error)) {
+    const code = typeof error.code === 'string' && error.code.length > 0 ? error.code : 'UNKNOWN_ERROR';
+    const message =
+      typeof error.message === 'string' && error.message.length > 0 ? error.message : 'Unknown error';
     const details = isRecord(error.details) ? error.details : undefined;
-    return new ApiClientError(error.message, response.status, error.code, details);
+    return new ApiClientError(message, response.status, code, details, 'api');
   }
+  const fallbackCode = response.status >= 500 ? 'SERVER_ERROR' : 'HTTP_ERROR';
   return new ApiClientError(
     'HTTP ' + response.status + ': ' + response.statusText,
     response.status,
-    'HTTP_ERROR',
+    fallbackCode,
+    undefined,
+    'transport',
   );
+}
+
+function malformedResponse(status: number): ApiClientError {
+  return new ApiClientError(
+    '遇到了一点小插曲，请稍后再试',
+    status,
+    'MALFORMED_RESPONSE',
+    undefined,
+    'transport',
+  );
+}
+
+export interface ParseApiResponseOptions {
+  /**
+   * Return a 2xx JSON object that is not an ApiEnvelope as is. Only
+   * GET /api/ask/health answers this way.
+   */
+  allowBarePayload?: boolean;
 }
 
 /**
  * Read one backend response and unwrap the ApiEnvelope.
  *
- * Throws ApiClientError when the HTTP status is not ok or the envelope
- * carries ok === false. Endpoints that answer without an envelope (only
- * GET /api/ask/health) pass their bare payload through unchanged.
+ * Fails closed with ApiClientError when the HTTP status is not ok, when the
+ * envelope carries ok === false or a non-null error, and when a 2xx body is
+ * not an envelope (MALFORMED_RESPONSE), unless allowBarePayload is set and the
+ * body is a JSON object.
  */
-export async function parseApiResponse<TResponse>(response: Response): Promise<TResponse> {
-  const text = await response.text().catch(() => '');
+export async function parseApiResponse<TResponse>(
+  response: Response,
+  options?: ParseApiResponseOptions,
+): Promise<TResponse> {
+  const text = await response.text().catch((error: unknown) => {
+    // An abort while reading the body is a cancellation, not a bad payload.
+    if (isRecord(error) && error.name === 'AbortError') throw error;
+    return '';
+  });
   let payload: unknown = null;
   if (text.length > 0) {
     try {
@@ -339,14 +814,29 @@ export async function parseApiResponse<TResponse>(response: Response): Promise<T
     }
   }
   // A record only counts as an envelope when it carries the APIResponse
-  // boolean "ok"; bare payloads (GET /api/ask/health) pass through.
+  // boolean "ok".
   const envelope = isRecord(payload) && typeof payload.ok === 'boolean' ? payload : null;
 
-  if (!response.ok || (envelope !== null && envelope.ok === false)) {
+  if (!response.ok) {
     throw apiClientErrorFrom(response, envelope);
   }
-  if (envelope !== null) return envelope.data as TResponse;
-  return payload as TResponse;
+  if (envelope !== null) {
+    if (isRecord(envelope.error)) {
+      throw apiClientErrorFrom(response, envelope);
+    }
+    if (
+      envelope.ok === true &&
+      Object.prototype.hasOwnProperty.call(envelope, 'data') &&
+      Object.prototype.hasOwnProperty.call(envelope, 'error') &&
+      envelope.error === null &&
+      (envelope.meta === undefined || envelope.meta === null || isRecord(envelope.meta))
+    ) {
+      return envelope.data as TResponse;
+    }
+    throw malformedResponse(response.status);
+  }
+  if (options?.allowBarePayload === true && isRecord(payload)) return payload as TResponse;
+  throw malformedResponse(response.status);
 }
 
 export interface ApiRequestOptions {
@@ -357,6 +847,8 @@ export interface ApiRequestOptions {
   /** Injectable fetch for deterministic tests. */
   fetchImpl?: typeof fetch;
   headers?: Record<string, string>;
+  /** Forwarded to parseApiResponse. */
+  allowBarePayload?: boolean;
 }
 
 /** Send credentials: 'same-origin' JSON traffic and unwrap the envelope. */
@@ -376,279 +868,8 @@ export async function apiRequest<TResponse>(
     credentials: 'same-origin',
     signal: options.signal,
   });
-  return parseApiResponse<TResponse>(response);
+  return parseApiResponse<TResponse>(response, { allowBarePayload: options.allowBarePayload });
 }
-
-// ── Response payloads (shapes pinned by the backend feature routers) ───────
-//
-// The v1.0 routers return JSONResponse without response_model, so these
-// shapes come from the router implementations, not from openapi.json.
-// CLI payloads are validated additively and pass through verbatim: pinned
-// fields are typed, everything else stays reachable via index signatures.
-
-/** backend/core/handshake.py run_handshake() terminal probe error. */
-export interface SystemHandshakeErrorDetail {
-  code: string;
-  message: string;
-  returncode?: number;
-  detail?: string;
-  [key: string]: unknown;
-}
-
-export type SystemHandshakeStatus =
-  | 'ok'
-  | 'degraded'
-  | 'incompatible'
-  | 'unavailable'
-  | 'unhealthy';
-
-/** CLI v2.1.0 startup handshake result (reader-first: version then health). */
-export interface SystemHandshakeData {
-  status: SystemHandshakeStatus;
-  cli_available: boolean;
-  compatible: boolean;
-  upgrade_required: boolean;
-  package_version: string | null;
-  repo_version: string | null;
-  onboarding_schema_version: string | null;
-  minimum_repo_version: string;
-  health_status: 'healthy' | 'degraded' | 'unhealthy' | null;
-  checks: Record<string, unknown>[];
-  health: Record<string, unknown> | null;
-  capabilities?: {
-    journal_delete?: boolean;
-    [key: string]: boolean | undefined;
-  };
-  error: SystemHandshakeErrorDetail | null;
-}
-
-/** backend/features/system/router.py _current_config_payload(). */
-export interface SystemConfigData {
-  listener_mode: 'desktop' | 'remote';
-  host_agent_configured: boolean;
-  host_agent_url: string | null;
-  remote_ai_disabled: boolean;
-}
-
-/** backend/core/contracts.py classify_backlinks() — strict 3-state contract. */
-export type ReaderBacklinkState = 'linked' | 'empty' | 'index_missing';
-
-/** CLI journal entry annotated with the derived backlink classification. */
-export interface ReaderJournalEntry {
-  backlink_state: ReaderBacklinkState;
-  [key: string]: unknown;
-}
-
-/** GET /api/v1/reader/entries — recent items plus month-scoped digests. */
-export interface ReaderEntriesData {
-  items: Record<string, unknown>[];
-  digests: Record<string, unknown>[];
-  total_matches: number;
-  has_more: boolean;
-  sort: unknown;
-}
-
-/** GET /api/v1/reader/deleted — recoverable deleted entries in reverse delete order. */
-export interface ReaderDeletedEntriesData {
-  items: Record<string, unknown>[];
-  total_matches: number;
-  total_found: number;
-  has_more: boolean;
-  sort: string;
-}
-
-export interface JournalDeleteAttachmentKept {
-  rel_path: string;
-  reason: string;
-  used_by?: string[];
-}
-
-export interface JournalDeleteReference {
-  rel_path: string;
-  entry_kind: string;
-}
-
-/** POST /api/v1/journals/{id}/delete/preview and /delete — CLI §4.6 payload. */
-export interface JournalDeleteData {
-  rel_path: string;
-  id?: string | null;
-  title?: string | null;
-  display_label?: string | null;
-  date?: string | null;
-  entry_kind?: string;
-  file_sha256?: string | null;
-  attachments?: {
-    moves?: string[];
-    kept?: JournalDeleteAttachmentKept[];
-  };
-  referenced_by?: JournalDeleteReference[];
-  unreadable_paths?: string[];
-  recoverable?: boolean;
-  restore_command?: string | null;
-  dry_run?: boolean;
-  applied?: boolean;
-  deleted_at?: string | null;
-  write_outcome?: string | null;
-  index_status?: string | null;
-  side_effects_status?: string | null;
-  side_effects?: Record<string, unknown>[];
-  [key: string]: unknown;
-}
-
-/** POST /api/v1/journals/{id}/restore — CLI §4.6 restore payload. */
-export interface JournalRestoreData {
-  rel_path: string;
-  id?: string | null;
-  title?: string | null;
-  display_label?: string | null;
-  date?: string | null;
-  entry_kind?: string;
-  attachments?: string[];
-  missing_attachments?: string[];
-  dry_run?: boolean;
-  applied?: boolean;
-  write_outcome?: string | null;
-  index_status?: string | null;
-  side_effects_status?: string | null;
-  side_effects?: Record<string, unknown>[];
-  [key: string]: unknown;
-}
-
-/** GET /api/v1/reader/journal — CLI journal dict + derived backlink_state. */
-export interface ReaderJournalData {
-  backlink_state: ReaderBacklinkState;
-  [key: string]: unknown;
-}
-
-/** POST /api/v1/reader/batch-get — CLI batch payload; items gain backlink_state. */
-export interface ReaderBatchGetData {
-  items: ReaderJournalEntry[];
-  [key: string]: unknown;
-}
-
-/** GET /api/v1/reader/digest — digest payload passes through verbatim. */
-export type ReaderDigestData = Record<string, unknown>;
-
-/** POST /api/v1/reader/digest/link — CLI write payload passes through verbatim. */
-export type ReaderDigestLinkData = Record<string, unknown>;
-
-/** GET /api/v1/media/inspect/{file_path} — m18 inspect payload, verbatim. */
-export type MediaInspectData = Record<string, unknown>;
-
-/** POST /api/v1/search/query compact projection (search/router.py _ENTRY_FIELDS). */
-export interface SearchQueryResultEntry {
-  entry_kind?: unknown;
-  id?: unknown;
-  rel_path?: unknown;
-  title?: unknown;
-  display_label?: string | null;
-  date?: unknown;
-  snippet?: unknown;
-  abstract?: unknown;
-  topics?: unknown;
-  moods?: unknown;
-  people?: unknown;
-  tags?: unknown;
-  location?: unknown;
-  project?: unknown;
-  attachment_count?: number | null;
-  match_level?: string | null;
-  confidence?: string | number | null;
-  matched_wordings?: string[];
-  matched_in?: string[];
-}
-
-export interface SearchQueryData {
-  results: SearchQueryResultEntry[];
-  total: number;
-  compact: true;
-  no_confident_match?: boolean;
-  entity_expansion?: unknown;
-  outside_filters?: unknown;
-  warnings?: unknown;
-  meta?: unknown;
-}
-
-/**
- * index-tree discover/navigate payloads pass through verbatim
- * (m31.index_tree.v1, additive validation only).
- */
-export interface IndexTreeData {
-  schema_version: string;
-  entries?: Record<string, unknown>[];
-  digests?: Record<string, unknown>[];
-  freshness?: Record<string, unknown>;
-  [key: string]: unknown;
-}
-
-/** GET /api/v1/brief — brief.v1 payload verbatim + derived field. */
-export interface BriefData {
-  schema_version: string;
-  incomplete_sections: string[];
-  [key: string]: unknown;
-}
-
-export interface BriefHeatmapDay {
-  date: string;
-  count: number;
-}
-
-/** GET /api/v1/brief/heatmap — projected aggregate buckets (no fabricated zeros). */
-export interface BriefHeatmapData {
-  month: string;
-  since: string;
-  until: string;
-  days: BriefHeatmapDay[];
-  active_days: number;
-  total_days_in_month: number;
-}
-
-/**
- * GET /api/ask/health — bare payload WITHOUT the ApiEnvelope wrapper
- * (backend/features/ask/router.py ask_health()).
- */
-export interface AskHealthData {
-  state: 'ready' | 'not_configured' | 'configured_unreachable' | 'disabled_on_channel';
-  configured: boolean;
-  ready: boolean;
-  reason?: string;
-  runtime?: unknown;
-}
-
-export interface RemoteChannelInfo {
-  available?: boolean;
-  serve_configured?: boolean;
-  https_url?: string | null;
-  supports_pwa: boolean;
-  supports_ai_plus: boolean;
-  recommended?: boolean;
-  note?: string;
-}
-
-/** GET /api/v1/remote/channels — transport channel capability matrix. */
-export interface RemoteChannelsData {
-  tailscale_serve: RemoteChannelInfo;
-  cloudflare_quick_tunnel: RemoteChannelInfo;
-  custom_https: RemoteChannelInfo;
-}
-
-/** POST /api/v1/remote/pair — one-time pairing code + QR handoff. */
-export interface RemotePairData {
-  channel: 'tailscale_serve' | 'custom_https';
-  origin: string;
-  pair_url: string;
-  one_time_code: string;
-  expires_in_seconds: number;
-  qr_data_url: string;
-  supports_ai_plus: boolean;
-}
-
-export interface RemoteRevokeData {
-  revoked: true;
-}
-
-/** PUT /api/v1/journals/{id} and /confirm — CLI write response, verbatim. */
-export type JournalMutationData = Record<string, unknown>;
 
 // ── Typed convenience functions (GUI 1.0 v1.0 JSON endpoints) ──────────────
 //
@@ -864,11 +1085,15 @@ export async function getV1BriefHeatmap(
 
 /**
  * Three-state ask-relay connection status. NOTE: this endpoint answers with
- * a bare payload (no ApiEnvelope); apiRequest passes it through.
+ * a bare payload (no ApiEnvelope), so it opts into allowBarePayload.
  */
 export async function getAskHealth(options?: ApiRequestOptions): Promise<AskHealthData> {
   const endpoint = V1_ENDPOINTS.getAskHealth;
-  return apiRequest<AskHealthData>(endpoint.path, { ...options, method: endpoint.method });
+  return apiRequest<AskHealthData>(endpoint.path, {
+    ...options,
+    method: endpoint.method,
+    allowBarePayload: true,
+  });
 }
 
 /** Desktop-only remote transport channel capability matrix. */
@@ -886,7 +1111,7 @@ export async function postV1RemotePair(
   return apiRequest<RemotePairData>(endpoint.path, { ...options, method: endpoint.method, body });
 }
 
-/** Revoke all pairing codes (desktop-only control surface). */
+/** Revoke all pending pairing codes and active sessions (desktop-only control surface). */
 export async function postV1RemoteRevoke(options?: ApiRequestOptions): Promise<RemoteRevokeData> {
   const endpoint = V1_ENDPOINTS.postV1RemoteRevoke;
   return apiRequest<RemoteRevokeData>(endpoint.path, { ...options, method: endpoint.method });

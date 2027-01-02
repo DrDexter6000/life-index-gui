@@ -5,7 +5,8 @@ import {
   MaintenanceRepairResponseSchema,
   isValidMaintenanceAudit,
 } from '@/lib/schemas';
-import { APIClientError, maintenanceAPI } from '@/lib/api-client';
+import { ApiClientError } from '@/api';
+import { maintenanceAPI } from '@/lib/api-client';
 import {
   getErrorMessage,
   getStructuredErrorMessage,
@@ -23,22 +24,12 @@ function mockFetchResponse(data: unknown, status = 200) {
       ? { code: 'TEST_ERROR', message: 'test error' }
       : null,
   };
-  return {
-    ok: envelope.ok,
-    status,
-    statusText: 'OK',
-    json: () => Promise.resolve(envelope),
-  } as Response;
+  return new Response(JSON.stringify(envelope), { status, statusText: 'OK' });
 }
 
 /** A raw backend envelope, used for error-envelope and CLI-failure responses. */
 function mockFetchEnvelope(envelope: unknown) {
-  return {
-    ok: true,
-    status: 200,
-    statusText: 'OK',
-    json: () => Promise.resolve(envelope),
-  } as Response;
+  return new Response(JSON.stringify(envelope), { status: 200, statusText: 'OK' });
 }
 
 // ── Schema parsing tests ──────────────────────────────────────────────────
@@ -357,8 +348,8 @@ describe('toStructuredError', () => {
     expect(toStructuredError({ code: 42, message: 'x' }, 'FALLBACK')).toEqual({ code: 'FALLBACK', message: 'x' });
   });
 
-  it('accepts an APIClientError-like object (code + message)', () => {
-    expect(toStructuredError(new APIClientError('spent', 'DRY_RUN_PROOF_REQUIRED', 200), 'FALLBACK')).toEqual({
+  it('accepts an ApiClientError-like object (code + message)', () => {
+    expect(toStructuredError(new ApiClientError('spent', 200, 'DRY_RUN_PROOF_REQUIRED'), 'FALLBACK')).toEqual({
       code: 'DRY_RUN_PROOF_REQUIRED',
       message: 'spent',
     });
@@ -578,7 +569,7 @@ describe('maintenanceAPI methods', () => {
 
   // ── Honest failure surfacing (Issue #10) ───────────────────────────────
 
-  it('maintenanceAPI.repairApply rejects with APIClientError DRY_RUN_PROOF_REQUIRED on a backend rejection', async () => {
+  it('maintenanceAPI.repairApply rejects with ApiClientError DRY_RUN_PROOF_REQUIRED on a backend rejection', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
       return mockFetchEnvelope({
         ok: false,
@@ -592,7 +583,7 @@ describe('maintenanceAPI methods', () => {
 
     await expect(
       maintenanceAPI.repairApply({ issueId: 'apply-2', confirmed: true, dryRunProof: 'spent' }),
-    ).rejects.toMatchObject({ name: 'APIClientError', code: 'DRY_RUN_PROOF_REQUIRED' });
+    ).rejects.toMatchObject({ name: 'ApiClientError', code: 'DRY_RUN_PROOF_REQUIRED' });
   });
 
   it('maintenanceAPI.repairApply rejects with the CLI error code when the backend surfaces a CLI failure envelope', async () => {
@@ -660,7 +651,7 @@ describe('maintenanceAPI methods', () => {
     });
 
     await expect(maintenanceAPI.repairDryRun('dry-run-unavailable')).rejects.toMatchObject({
-      name: 'APIClientError',
+      name: 'ApiClientError',
       code: 'maintenance-repair-dry-run-unavailable',
     });
   });
@@ -699,7 +690,7 @@ describe('maintenanceAPI methods', () => {
     });
 
     await expect(maintenanceAPI.getAudit()).rejects.toMatchObject({
-      name: 'APIClientError',
+      name: 'ApiClientError',
       code: 'E0601',
     });
   });
@@ -730,7 +721,7 @@ describe('maintenanceAPI methods', () => {
     });
 
     await expect(maintenanceAPI.getAudit()).rejects.toMatchObject({
-      name: 'APIClientError',
+      name: 'ApiClientError',
       code: 'AUDIT_FAILED',
     });
   });

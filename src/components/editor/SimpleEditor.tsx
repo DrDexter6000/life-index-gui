@@ -118,9 +118,8 @@ function SimpleEditorComponent({
         placeholder={resolvedPlaceholder}
         className={`editor-textarea block w-full border-none resize-none outline-none text-[1.125rem] max-sm:text-[1.0rem] leading-[1.85] text-[var(--color-primary)] placeholder:text-[var(--color-secondary)] placeholder:italic bg-transparent ${
           reserveTrayClearance ? 'pb-8' : 'pb-4'
-        } ${autoGrow ? 'max-sm:max-h-[50dvh]' : ''}`}
+        } ${autoGrow ? 'max-sm:max-h-[50dvh]' : ''} font-narrative`}
         style={{
-          fontFamily: 'var(--font-narrative)',
           minHeight: reserveTrayClearance ? 0 : minHeight,
         }}
       />

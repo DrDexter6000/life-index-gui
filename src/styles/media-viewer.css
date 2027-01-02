@@ -1,0 +1,243 @@
+/* ========== Media viewer: no boxes. The photo is the only surface. ========== */
+.media-viewer-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 30;
+  display: flex;
+  height: 2.75rem;
+  align-items: center;
+  pointer-events: none;
+}
+
+.media-viewer-counter,
+.media-viewer-glyph {
+  color: var(--color-primary);
+  /* Keeps white marks readable over a bright photo without a backing plate. */
+  text-shadow: 0 0 1px #000, 0 0 2px #000, 0 0 3px #000, 0 0 10px rgba(0, 0, 0, 0.75);
+}
+
+.media-viewer-counter {
+  font-family: var(--font-divine);
+  font-size: var(--text-headline);
+  font-variant-numeric: lining-nums tabular-nums;
+  line-height: 1;
+}
+
+.media-viewer-counter > span {
+  font-size: var(--text-label);
+}
+
+.media-viewer-glyph {
+  display: flex;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: color 420ms var(--ease-symmetric), opacity 420ms var(--ease-symmetric);
+}
+
+/* Hang the mark on the frame edge, in line with the counter, film and actions. */
+.media-viewer-glyph > span {
+  margin-inline: -0.6rem;
+  font-size: 2rem;
+}
+
+.media-viewer-glyph--start {
+  justify-content: flex-start;
+}
+
+.media-viewer-glyph--end {
+  justify-content: flex-end;
+}
+
+.media-viewer-bar .media-viewer-glyph > span {
+  margin-inline: -0.4rem;
+  font-size: 1.75rem;
+}
+
+/* Prev / next zones: the mark stays 2rem on the stage edge while the hit zone
+   covers most of the stage height and reaches into the backdrop strip beside the
+   stage, so a slightly-off click turns the page instead of closing the lightbox.
+   At either end the zone keeps its place and only swallows the click. */
+.media-viewer-glyph--nav {
+  position: absolute;
+  top: 50%;
+  z-index: 20;
+  width: 4rem;
+  height: 45%;
+  min-height: 7.5rem;
+  transform: translateY(-50%);
+}
+
+/* Keep the lower native <video controls> bar unobstructed on narrow screens. */
+@media (max-width: 639px) {
+  .media-viewer-glyph--nav.media-viewer-glyph--video {
+    top: 38%;
+    height: 32%;
+    min-height: 4.5rem;
+  }
+}
+
+/* The padding puts the mark back on the stage edge despite the negative margin. */
+.media-viewer-glyph--nav.media-viewer-glyph--start {
+  left: 0;
+  margin-left: -0.75rem;
+  padding-left: 0.75rem;
+}
+
+.media-viewer-glyph--nav.media-viewer-glyph--end {
+  right: 0;
+  margin-right: -0.75rem;
+  padding-right: 0.75rem;
+}
+
+@media (min-width: 640px) {
+  .media-viewer-glyph--nav {
+    width: 6rem;
+    height: 60%;
+    min-height: 10rem;
+  }
+
+  .media-viewer-glyph--nav.media-viewer-glyph--start {
+    margin-left: -2.5rem;
+    padding-left: 2.5rem;
+  }
+
+  .media-viewer-glyph--nav.media-viewer-glyph--end {
+    margin-right: -2.5rem;
+    padding-right: 2.5rem;
+  }
+}
+
+/* Keyboard focus lights the mark, not the invisible zone around it. */
+.media-viewer-glyph--nav:focus-visible {
+  outline: none;
+}
+
+.media-viewer-glyph--nav:focus-visible > span {
+  border-radius: 0.25rem;
+  outline: 2px solid var(--color-gold);
+  outline-offset: 2px;
+}
+
+.media-viewer-glyph:disabled {
+  cursor: default;
+  opacity: 0;
+}
+
+.media-viewer-glyph:focus-visible,
+.media-viewer-thumb:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Small square frames with small type; gold means on. */
+.media-viewer-tool {
+  position: relative;
+  display: inline-flex;
+  min-width: 3.25rem;
+  height: 1.875rem;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 0.625rem;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  color: var(--color-primary);
+  cursor: pointer;
+  font-family: var(--font-control);
+  font-size: var(--text-label);
+  line-height: 1;
+  white-space: nowrap;
+  transition: color 420ms var(--ease-symmetric);
+}
+
+/* Finger-sized press area around the small frame. */
+.media-viewer-tool::before {
+  position: absolute;
+  inset: -0.5rem -0.25rem;
+  content: "";
+}
+
+.media-viewer-tool[aria-expanded="true"],
+.media-viewer-tool[aria-pressed="true"],
+.media-viewer-tool:active {
+  color: var(--color-gold);
+}
+
+/* Keyboard focus lights the frame from inside; a ring would box the box. */
+.media-viewer-tool:focus-visible {
+  background: rgba(255, 255, 255, 0.22);
+  outline: none;
+}
+
+@media (hover: hover) {
+  .media-viewer-glyph:hover,
+  .media-viewer-tool:hover {
+    color: var(--color-gold);
+  }
+}
+
+.media-viewer-filmstrip {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  gap: 0.25rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.media-viewer-filmstrip::-webkit-scrollbar {
+  display: none;
+}
+
+/* A strip of film: resting frames are slivers, the current one opens up. */
+.media-viewer-thumb {
+  width: 1.75rem;
+  height: 2.75rem;
+  flex-shrink: 0;
+  overflow: hidden;
+  cursor: pointer;
+  opacity: 0.45;
+  transition: width 420ms var(--ease-glide), opacity 420ms var(--ease-symmetric);
+}
+
+.media-viewer-thumb:hover {
+  opacity: 0.8;
+}
+
+.media-viewer-thumb[aria-current] {
+  width: 3.75rem;
+  opacity: 1;
+}
+
+/* The stage is a size container, so the photo box can hug the picture it holds. */
+.media-viewer-stage {
+  --media-viewer-gutter: 0rem;
+
+  container-type: size;
+}
+
+.media-viewer-photo {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+}
+
+.media-viewer-photo > img {
+  max-width: calc(100cqw - var(--media-viewer-gutter));
+  max-height: 100cqh;
+}
+
+@media (min-width: 640px) {
+  .media-viewer-stage {
+    --media-viewer-gutter: 7rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .media-viewer-thumb {
+    transition: none;
+  }
+}

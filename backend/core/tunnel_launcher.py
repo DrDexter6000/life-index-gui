@@ -120,8 +120,9 @@ def _extract_https_origin(payload: object) -> str | None:
 def validate_custom_https_origin(url: str) -> str:
     """Validate and normalize a user-supplied remote HTTPS origin.
 
-    Requires a strict ``https://`` scheme, a non-empty host, and no
-    credentials/path/query — ``http://`` raises ``ValueError``.  Returns the
+    Requires a strict ``https://`` scheme, a non-empty host, a port (when given)
+    in 1..65535, and no credentials/path/query — ``http://`` raises
+    ``ValueError``.  Returns the
     origin without a trailing slash (``https://my.host.ts.net/`` →
     ``https://my.host.ts.net``).
     """
@@ -134,6 +135,12 @@ def validate_custom_https_origin(url: str) -> str:
         raise ValueError(f"origin must include a host, got {url!r}")
     if "@" in parts.netloc:
         raise ValueError("origin must not carry credentials")
+    try:
+        port = parts.port  # urlsplit validates the port only when it is read
+    except ValueError:
+        port = 0
+    if port == 0:
+        raise ValueError(f"origin port must be between 1 and 65535, got {url!r}")
     if parts.path not in ("", "/") or parts.query or parts.fragment:
         raise ValueError(
             f"origin must be scheme + host[:port] only, got {url!r}"

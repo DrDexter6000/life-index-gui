@@ -1,443 +1,59 @@
 """Tests for application-level API boundaries."""
 
-import base64
+import importlib.util
 import json
-from pathlib import Path
+import shlex
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 import pytest
 
-from backend.adapter.cli_adapter import CLIError
+from backend import config
+from backend.core.security import (
+    RoutePosture,
+    get_route_posture,
+)
 from backend.main import app
 
 client = TestClient(app)
 
-
-def test_attachment_endpoint_prefers_cli_media_contract_for_preview_variant():
-    """Preview variants should stream bytes from the CLI media contract."""
-    content = b"preview image bytes"
-    mock_adapter = MagicMock()
-
-    async def run_bytes(args):
-        metadata_path = Path(args[args.index("--metadata-output") + 1])
-        metadata_path.write_text(
-            json.dumps(
-                {
-                    "success": True,
-                    "schema_version": "m17.attachment-media.v1",
-                    "data": {
-                        "size": len(content),
-                        "content_type": "image/jpeg",
-                        "headers": {
-                            "Content-Type": "image/jpeg",
-                            "Content-Length": str(len(content)),
-                            "ETag": '"preview-sha"',
-                            "Cache-Control": "public, max-age=86400",
-                            "Content-Disposition": (
-                                "inline; filename=\"photo.jpg\"; "
-                                "filename*=UTF-8''photo.jpg"
-                            ),
-                            "Accept-Ranges": "bytes",
-                        },
-                        "stream": {"status_code": 200},
-                    },
-                    "error": None,
-                }
-            ),
-            encoding="utf-8",
-        )
-        return content
-
-    mock_adapter.run_bytes = AsyncMock(side_effect=run_bytes)
-    mock_adapter.run_json = AsyncMock()
-
-    with patch("backend.main.CLIAdapter", return_value=mock_adapter):
-        response = client.get("/api/attachments/2026/05/photo.jpg?variant=preview&max_px=1400")
-
-    assert response.status_code == 200
-    assert response.content == content
-    assert response.headers["content-type"].startswith("image/jpeg")
-    assert response.headers["etag"] == '"preview-sha"'
-    assert response.headers["cache-control"] == "public, max-age=86400"
-    assert response.headers["x-life-index-attachment-variant"] == "preview"
-    assert mock_adapter.run_json.await_count == 0
-
-    args = mock_adapter.run_bytes.call_args[0][0]
-    assert args[:5] == [
-        "attachment",
-        "media",
-        "2026/05/photo.jpg",
-        "--variant",
-        "preview",
-    ]
-    assert "--output" in args
-    assert args[args.index("--output") + 1] == "-"
-    assert "--metadata-output" in args
-    assert "--max-px" in args
-    assert args[args.index("--max-px") + 1] == "1400"
+#: Complete remote-listener auth env + the cookie header the middleware expects.
+_REMOTE_HEADERS = {"Cookie": "life_index_public_link_session=secret-token"}
 
 
-def test_attachment_endpoint_uses_cli_media_contract_for_original_range():
-    """Original media requests should pass Range through to the CLI media contract."""
-    content = b"x" * 1024
-    mock_adapter = MagicMock()
-
-    async def run_bytes(args):
-        metadata_path = Path(args[args.index("--metadata-output") + 1])
-        metadata_path.write_text(
-            json.dumps(
-                {
-                    "success": True,
-                    "schema_version": "m17.attachment-media.v1",
-                    "data": {
-                        "size": len(content),
-                        "content_type": "video/mp4",
-                        "headers": {
-                            "Content-Type": "video/mp4",
-                            "Content-Length": "1024",
-                            "Content-Range": "bytes 0-1023/9000",
-                            "Accept-Ranges": "bytes",
-                            "Cache-Control": "public, max-age=86400",
-                        },
-                        "stream": {"status_code": 206},
-                    },
-                    "error": None,
-                }
-            ),
-            encoding="utf-8",
-        )
-        return content
-
-    mock_adapter.run_bytes = AsyncMock(side_effect=run_bytes)
-    mock_adapter.run_json = AsyncMock()
-
-    with patch("backend.main.CLIAdapter", return_value=mock_adapter):
-        response = client.get(
-            "/api/attachments/2026/04/video.mp4",
-            headers={"Range": "bytes=0-1023"},
-        )
-
-    assert response.status_code == 206
-    assert response.content == content
-    assert response.headers["content-type"].startswith("video/mp4")
-    assert response.headers["content-range"] == "bytes 0-1023/9000"
-    assert response.headers["accept-ranges"] == "bytes"
-    assert mock_adapter.run_json.await_count == 0
-
-    args = mock_adapter.run_bytes.call_args[0][0]
-    assert args[:5] == [
-        "attachment",
-        "media",
-        "2026/04/video.mp4",
-        "--variant",
-        "original",
-    ]
-    assert "--range" in args
-    assert args[args.index("--range") + 1] == "bytes=0-1023"
+def _enable_remote_listener(
+    monkeypatch: pytest.MonkeyPatch, *, ai_disabled: bool = False
+) -> None:
+    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_AUTH_ENABLED", "1")
+    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_SESSION_TOKEN", "secret-token")
+    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_ONE_TIME_CODE", "one-time-code")
+    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_CODE_EXPIRES_AT", "4102444800")
+    if ai_disabled:
+        monkeypatch.setenv("LIFE_INDEX_REMOTE_AI_DISABLED", "1")
+    else:
+        monkeypatch.delenv("LIFE_INDEX_REMOTE_AI_DISABLED", raising=False)
 
 
-def test_attachment_endpoint_maps_structured_media_metadata_error():
-    """A valid m17 error sidecar is mapped without consulting legacy JSON export."""
-    mock_adapter = MagicMock()
-
-    async def run_bytes(args):
-        metadata_path = Path(args[args.index("--metadata-output") + 1])
-        metadata_path.write_text(
-            json.dumps(
-                {
-                    "success": False,
-                    "schema_version": "m17.attachment-media.v1",
-                    "data": None,
-                    "error": {
-                        "code": "ATTACHMENT_NOT_FOUND",
-                        "message": "missing",
-                    },
-                }
-            ),
-            encoding="utf-8",
-        )
-        return b""
-
-    mock_adapter.run_bytes = AsyncMock(side_effect=run_bytes)
-    mock_adapter.run_json = AsyncMock()
-
-    with patch("backend.main.CLIAdapter", return_value=mock_adapter):
-        response = client.get("/api/attachments/2026/05/missing.png")
-
-    assert response.status_code == 404
-    assert response.json()["error"]["code"] == "ATTACHMENT_NOT_FOUND"
-    mock_adapter.run_json.assert_not_awaited()
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        "error",
-        "missing_headers",
-        "bad_status",
-        "missing_content",
-        "content_length_mismatch",
-        "content_length_non_decimal",
-        "unsupported_status",
-        "partial_missing_range",
-        "partial_bad_range",
-        "partial_missing_accept_ranges",
-        "partial_bad_accept_ranges",
-        "full_content_range",
-        "header_crlf",
-    ],
-)
-def test_attachment_endpoint_rejects_incomplete_media_success_sidecars(case):
-    """Success envelopes must carry exact relay metadata and error: null."""
-    mock_adapter = MagicMock()
-    content = b"media"
-
-    async def run_bytes(args):
-        metadata_path = Path(args[args.index("--metadata-output") + 1])
-        data = {
-            "size": len(content),
-            "content_type": "image/jpeg",
-            "headers": {
-                "Content-Type": "image/jpeg",
-                "Content-Length": str(len(content)),
-            },
-            "stream": {"status_code": 200},
-        }
-        error = None
-        if case == "error":
-            error = {"code": "ATTACHMENT_NOT_FOUND", "message": "missing"}
-        elif case == "missing_headers":
-            data.pop("headers")
-        elif case == "bad_status":
-            data["stream"]["status_code"] = "200"
-        elif case == "missing_content":
-            data.pop("content_type")
-            data.pop("size")
-        elif case == "content_length_mismatch":
-            data["headers"]["Content-Length"] = "99"
-        elif case == "content_length_non_decimal":
-            data["headers"]["Content-Length"] = "five"
-        elif case == "unsupported_status":
-            data["stream"]["status_code"] = 201
-        elif case == "partial_missing_range":
-            data["stream"]["status_code"] = 206
-            data["headers"]["Accept-Ranges"] = "bytes"
-        elif case == "partial_bad_range":
-            data["stream"]["status_code"] = 206
-            data["headers"]["Accept-Ranges"] = "bytes"
-            data["headers"]["Content-Range"] = "bytes 0-9/10"
-        elif case == "partial_missing_accept_ranges":
-            data["stream"]["status_code"] = 206
-            data["headers"]["Content-Range"] = "bytes 0-4/10"
-        elif case == "partial_bad_accept_ranges":
-            data["stream"]["status_code"] = 206
-            data["headers"]["Accept-Ranges"] = "none"
-            data["headers"]["Content-Range"] = "bytes 0-4/10"
-        elif case == "full_content_range":
-            data["headers"]["Content-Range"] = "bytes 0-4/5"
-        elif case == "header_crlf":
-            data["headers"]["ETag"] = '"safe"\r\nX-Evil: yes'
-        metadata_path.write_text(
-            json.dumps(
-                {
-                    "success": True,
-                    "schema_version": "m17.attachment-media.v1",
-                    "data": data,
-                    "error": error,
-                }
-            ),
-            encoding="utf-8",
-        )
-        return content
-
-    mock_adapter.run_bytes = AsyncMock(side_effect=run_bytes)
-    mock_adapter.run_json = AsyncMock()
-
-    with patch("backend.main.CLIAdapter", return_value=mock_adapter):
-        response = client.get(f"/api/attachments/2026/05/invalid-{case}.jpg")
-
-    assert response.status_code == 502
-    assert response.json()["error"]["code"] == "INVALID_CLI_ATTACHMENT_PAYLOAD"
-    mock_adapter.run_json.assert_not_awaited()
-
-
-def test_attachment_contract_does_not_fallback_from_stderr_wording():
-    """Structured media error codes win even when messages contain legacy wording."""
-    mock_adapter = MagicMock()
-    structured_errors = [
-        (
-            "ATTACHMENT_UNSUPPORTED_MEDIA",
-            502,
-        ),
-        (
-            "ATTACHMENT_NOT_FOUND",
-            404,
-        ),
-    ]
-    mock_adapter.run_bytes = AsyncMock(
-        side_effect=[
-            CLIError(
-                1,
-                json.dumps(
-                    {
-                        "success": False,
-                        "schema_version": "m17.attachment-media.v1",
-                        "data": None,
-                        "error": {
-                            "code": code,
-                            "message": "unknown option: attachment media",
-                        },
-                    }
-                ),
-                "",
-            )
-            for code, _status in structured_errors
-        ]
-    )
-    mock_adapter.run_json = AsyncMock(
-        return_value={
-            "success": True,
-            "schema_version": "m16.attachment.v0",
-            "data": {"content_base64": base64.b64encode(b"legacy").decode("ascii")},
-        }
-    )
-
-    with patch("backend.main.CLIAdapter", return_value=mock_adapter):
-        for index, (code, expected_status) in enumerate(structured_errors):
-            response = client.get(f"/api/attachments/2026/05/failure-{index}.bin")
-
-            assert response.status_code == expected_status
-            assert response.json()["error"]["code"] == code
-
-    mock_adapter.run_json.assert_not_awaited()
-
-
-def test_attachment_contract_malformed_error_never_falls_back_to_legacy_export():
-    """A missing/malformed structured envelope is an honest contract failure."""
-    mock_adapter = MagicMock()
-    mock_adapter.run_bytes = AsyncMock(
-        side_effect=CLIError(1, "unknown option: attachment media", "")
-    )
-    mock_adapter.run_json = AsyncMock(
-        return_value={
-            "success": True,
-            "schema_version": "m16.attachment.v0",
-            "data": {"content_base64": base64.b64encode(b"legacy").decode("ascii")},
-        }
-    )
-
-    with patch("backend.main.CLIAdapter", return_value=mock_adapter):
-        response = client.get("/api/attachments/2026/05/malformed.bin")
-
-    assert response.status_code == 502
-    assert response.json()["error"]["code"] == "ATTACHMENT_MEDIA_CLI_ERROR"
-    mock_adapter.run_json.assert_not_awaited()
-
-
-def test_attachment_contract_rejects_positive_gui_error_envelope():
-    """A positive GUI envelope with an error object is not a CLI failure contract."""
-    mock_adapter = MagicMock()
-    mock_adapter.run_bytes = AsyncMock(
-        side_effect=CLIError(
-            1,
-            json.dumps(
-                {
-                    "ok": True,
-                    "error": {
-                        "code": "CLI_VERSION_UNSUPPORTED",
-                        "message": "not a negative envelope",
-                    },
-                }
-            ),
-            "",
-        )
-    )
-    mock_adapter.run_json = AsyncMock()
-
-    with patch("backend.main.CLIAdapter", return_value=mock_adapter):
-        response = client.get("/api/attachments/2026/05/positive-error.bin")
-
-    assert response.status_code == 502
-    assert response.json()["error"]["code"] == "ATTACHMENT_MEDIA_CLI_ERROR"
-    mock_adapter.run_json.assert_not_awaited()
-
-
-def test_attachment_endpoint_maps_cli_contract_error():
-    """CLI attachment errors are exposed as API errors, not filesystem reads."""
-    mock_adapter = MagicMock()
-    mock_adapter.run_bytes = AsyncMock(
-        side_effect=CLIError(
-            1,
-            json.dumps(
-                {
-                    "success": False,
-                    "schema_version": "m17.attachment-media.v1",
-                    "data": None,
-                    "error": {
-                        "code": "ATTACHMENT_PATH_INVALID",
-                        "message": "bad attachment path",
-                    },
-                }
-            ),
-            "",
-        )
-    )
-    mock_adapter.run_json = AsyncMock()
-
-    with patch("backend.main.CLIAdapter", return_value=mock_adapter):
-        response = client.get("/api/attachments/bad.txt")
-
-    assert response.status_code == 400
-    payload = response.json()
-    assert payload["ok"] is False
-    assert payload["error"]["code"] == "ATTACHMENT_PATH_INVALID"
-    mock_adapter.run_json.assert_not_awaited()
-
-
-def test_attachment_endpoint_parses_cli_error_stdout():
-    """Non-zero CLI exits can still carry structured attachment JSON."""
-    mock_adapter = MagicMock()
-    mock_adapter.run_bytes = AsyncMock(
-        side_effect=CLIError(
-            1,
-            "",
-            json.dumps(
-                {
-                    "success": False,
-                    "schema_version": "m17.attachment-media.v1",
-                    "data": None,
-                    "error": {
-                        "code": "ATTACHMENT_NOT_FOUND",
-                        "message": "missing",
-                    },
-                }
-            ),
-        )
-    )
-    mock_adapter.run_json = AsyncMock()
-
-    with patch("backend.main.CLIAdapter", return_value=mock_adapter):
-        response = client.get("/api/attachments/2026/05/missing.png")
-
-    assert response.status_code == 404
-    payload = response.json()
-    assert payload["ok"] is False
-    assert payload["error"]["code"] == "ATTACHMENT_NOT_FOUND"
-    mock_adapter.run_json.assert_not_awaited()
+def _mounted_api_postures() -> dict[tuple[str, str], RoutePosture | None]:
+    postures: dict[tuple[str, str], RoutePosture | None] = {}
+    for route in app.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        for method in route.methods:
+            postures[(method, route.path)] = get_route_posture(route)
+    return postures
 
 
 def test_default_backend_host_binds_loopback_only(monkeypatch):
     """Desktop backend must never default to 0.0.0.0 unauthenticated LAN exposure."""
-    import importlib
-    from backend import config as backend_config
-
     monkeypatch.delenv("BACKEND_HOST", raising=False)
-    reloaded = importlib.reload(backend_config)
-    try:
-        assert reloaded.HOST == "127.0.0.1"
-    finally:
-        importlib.reload(backend_config)
+    # Execute a private copy: reloading the live module would replace
+    # RemoteSessionStateError under the modules that already imported it.
+    spec = importlib.util.spec_from_file_location("backend_config_probe", config.__file__)
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    assert probe.HOST == "127.0.0.1"
 
 
 def test_desktop_mode_rejects_non_loopback_host_header(monkeypatch):
@@ -454,7 +70,7 @@ def test_desktop_mode_rejects_cross_origin_write(monkeypatch):
     """Block cross-origin mutating API requests in desktop mode."""
     monkeypatch.delenv("LIFE_INDEX_PUBLIC_LINK_AUTH_ENABLED", raising=False)
     response = client.post(
-        "/api/search",
+        "/api/v1/search/query",
         json={"query": "test"},
         headers={"Origin": "https://evil.example.com"},
     )
@@ -466,25 +82,21 @@ def test_desktop_mode_rejects_cross_origin_write(monkeypatch):
 
 def test_remote_auth_mode_blocks_config_and_disabled_ai_routes(monkeypatch):
     """Remote listeners must block config endpoints and disabled AI+ routes."""
-    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_AUTH_ENABLED", "1")
-    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_SESSION_TOKEN", "secret-token")
-    monkeypatch.setenv("LIFE_INDEX_REMOTE_AI_DISABLED", "1")
+    _enable_remote_listener(monkeypatch, ai_disabled=True)
 
-    cookies = {"li_pub_session": "secret-token"}
-
-    cfg_resp = client.post("/api/system/config", json={}, cookies=cookies)
+    cfg_resp = client.post("/api/system/config", json={}, headers=_REMOTE_HEADERS)
     assert cfg_resp.status_code == 403
     assert cfg_resp.json()["error"]["code"] == "PUBLIC_LINK_AUTH_BLOCKED"
 
-    ai_resp = client.get("/api/host-agent/health", cookies=cookies)
+    ai_resp = client.get("/api/host-agent/health", headers=_REMOTE_HEADERS)
     assert ai_resp.status_code == 403
     assert ai_resp.json()["error"]["code"] == "REMOTE_CHANNEL_AI_DISABLED"
 
-    ask_resp = client.post("/api/ask/query", json={}, cookies=cookies)
+    ask_resp = client.post("/api/ask/stream", json={}, headers=_REMOTE_HEADERS)
     assert ask_resp.status_code == 403
     assert ask_resp.json()["error"]["code"] == "REMOTE_CHANNEL_AI_DISABLED"
 
-    remote_ctrl_resp = client.get("/api/v1/remote/channels", cookies=cookies)
+    remote_ctrl_resp = client.get("/api/v1/remote/channels", headers=_REMOTE_HEADERS)
     assert remote_ctrl_resp.status_code == 403
     assert remote_ctrl_resp.json()["error"]["code"] == "PUBLIC_LINK_AUTH_BLOCKED"
 
@@ -497,16 +109,15 @@ def test_remote_auth_mode_blocks_host_repair_apply(monkeypatch):
     carrying the valid session cookie is refused with 403 before any proof is
     consumed or the CLI is reached.
     """
-    from backend.routers import maintenance
+    from backend.features.maintenance import router as maintenance
 
-    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_AUTH_ENABLED", "1")
-    monkeypatch.setenv("LIFE_INDEX_PUBLIC_LINK_SESSION_TOKEN", "secret-token")
+    _enable_remote_listener(monkeypatch)
 
-    mock_adapter = MagicMock()
-    mock_adapter.maintenance_repair_apply = AsyncMock(
+    mock_runner = MagicMock()
+    mock_runner.run_write_json = AsyncMock(
         return_value={"success": True, "applied": True}
     )
-    app.dependency_overrides[maintenance.get_cli] = lambda: mock_adapter
+    app.dependency_overrides[maintenance.get_cli_runner] = lambda: mock_runner
     try:
         response = client.post(
             "/api/maintenance/repair/apply",
@@ -515,16 +126,16 @@ def test_remote_auth_mode_blocks_host_repair_apply(monkeypatch):
                 "confirmed": True,
                 "dryRunProof": "any-token",
             },
-            cookies={"li_pub_session": "secret-token"},
+            headers=_REMOTE_HEADERS,
         )
     finally:
-        app.dependency_overrides.pop(maintenance.get_cli, None)
+        app.dependency_overrides.pop(maintenance.get_cli_runner, None)
 
     assert response.status_code == 403
     payload = response.json()
     assert payload["ok"] is False
     assert payload["error"]["code"] == "PUBLIC_LINK_AUTH_BLOCKED"
-    mock_adapter.maintenance_repair_apply.assert_not_called()
+    mock_runner.run_write_json.assert_not_awaited()
 
 
 def test_v1_system_handshake_and_desktop_config(monkeypatch):
@@ -575,3 +186,269 @@ def test_v1_system_handshake_and_desktop_config(monkeypatch):
     cfg_clear = client.put("/api/system/config", json={"host_agent_url": ""})
     assert cfg_clear.status_code == 200
     assert cfg_clear.json()["data"]["host_agent_configured"] is False
+
+
+# ── Declarative RoutePosture metadata ─────────────────────────────────────
+
+
+def test_every_mounted_api_route_declares_a_route_posture():
+    """Zero unclassified /api/* routes: every mounted APIRoute carries a posture."""
+    unclassified: list[str] = []
+    for route in app.routes:
+        if not isinstance(route, APIRoute) or not route.path.startswith("/api"):
+            continue
+        if get_route_posture(route) not in set(RoutePosture):
+            unclassified.append(route.path)
+
+    assert not unclassified, (
+        "Every /api route must declare a RoutePosture (route_posture/apply_router_posture): "
+        f"{sorted(unclassified)}"
+    )
+
+
+def test_sensitive_control_and_ai_routes_have_explicit_postures():
+    """Pin the security posture of every sensitive control and AI route."""
+    postures = _mounted_api_postures()
+
+    local_only = {
+        ("GET", "/api/public-link/status"),
+        ("GET", "/api/public-link/events"),
+        ("POST", "/api/public-link/start"),
+        ("POST", "/api/public-link/stop"),
+        ("GET", "/api/v1/remote/channels"),
+        ("POST", "/api/v1/remote/pair"),
+        ("POST", "/api/v1/remote/revoke"),
+        ("GET", "/api/geocode"),
+        ("GET", "/api/geocode/ip"),
+        ("GET", "/api/weather"),
+        ("GET", "/api/system/config"),
+        ("PUT", "/api/system/config"),
+        ("GET", "/api/ask/orbit-config"),
+        ("PUT", "/api/ask/orbit-config"),
+        ("POST", "/api/ask/orbit-reset"),
+        ("POST", "/api/index/rebuild"),
+        ("POST", "/api/maintenance/repair/apply"),
+    }
+    ai_remote = {
+        ("GET", "/api/host-agent/health"),
+        ("POST", "/api/host-agent/query/stream"),
+        ("POST", "/api/host-agent/metadata/propose"),
+        ("GET", "/api/ask/health"),
+        ("POST", "/api/ask/stream"),
+    }
+    remote_data = {
+        ("GET", "/api"),
+        ("GET", "/api/health"),
+        ("GET", "/api/version"),
+        ("GET", "/api/health/data-audit"),
+        ("GET", "/api/index/check"),
+        ("GET", "/api/index/verify"),
+        ("GET", "/api/index/cache-dry-run"),
+        ("GET", "/api/dashboard"),
+        ("GET", "/api/v1/search/index-tree/discover"),
+        ("POST", "/api/v1/search/index-tree/navigate"),
+        ("GET", "/api/index-tree/ensure"),
+        ("GET", "/api/index-tree/shadow"),
+        ("GET", "/api/maintenance/audit"),
+        ("GET", "/api/maintenance/plan"),
+        ("GET", "/api/maintenance/repair/dry-run"),
+        ("GET", "/api/v1/system/handshake"),
+        ("POST", "/api/v1/fragments"),
+        ("POST", "/api/v1/journals"),
+        ("GET", "/api/v1/reader/entries"),
+        ("GET", "/api/v1/reader/journal"),
+        ("POST", "/api/v1/reader/batch-get"),
+        ("GET", "/api/v1/reader/digest"),
+        ("POST", "/api/v1/reader/digest/link"),
+        ("POST", "/api/v1/search/query"),
+        ("GET", "/api/v1/brief"),
+        ("GET", "/api/v1/brief/heatmap"),
+    }
+
+    for key in local_only:
+        assert postures.get(key) is RoutePosture.LOCAL_ONLY_CONTROL, key
+    for key in ai_remote:
+        assert postures.get(key) is RoutePosture.AI_REMOTE, key
+    for key in remote_data:
+        assert postures.get(key) is RoutePosture.REMOTE_DATA, key
+
+
+def test_remote_mode_unclassified_route_fails_closed_even_with_session(monkeypatch):
+    """A mounted route without RoutePosture is blocked in remote listener mode."""
+    _enable_remote_listener(monkeypatch)
+    previous_routes = list(app.router.routes)
+    try:
+
+        @app.get("/api/v1/_unclassified_probe")
+        async def _unclassified_probe():
+            return {"ok": True}
+
+        response = client.get("/api/v1/_unclassified_probe", headers=_REMOTE_HEADERS)
+    finally:
+        app.router.routes[:] = previous_routes
+
+    assert response.status_code == 403
+    payload = response.json()
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "PUBLIC_LINK_AUTH_BLOCKED"
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/api/index/rebuild"),
+        ("GET", "/api/maintenance/repair/apply"),
+        ("DELETE", "/api/system/config"),
+        ("GET", "/api/ask/orbit-reset"),
+    ],
+)
+def test_remote_mode_wrong_method_probes_fail_closed_with_403(
+    monkeypatch: pytest.MonkeyPatch, method: str, path: str
+) -> None:
+    """Wrong-method probes on local-only control paths must 403, never leak 405."""
+    _enable_remote_listener(monkeypatch)
+
+    response = client.request(method, path, headers=_REMOTE_HEADERS)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "PUBLIC_LINK_AUTH_BLOCKED"
+
+
+def test_remote_mode_unmatched_api_route_requires_auth_then_404(monkeypatch):
+    """Unknown /api paths stay behind the auth gate: 401 unauthenticated, 404 authed."""
+    _enable_remote_listener(monkeypatch)
+
+    unauthenticated = client.get("/api/unknown")
+    assert unauthenticated.status_code == 401
+    assert unauthenticated.json()["error"]["code"] == "PUBLIC_LINK_AUTH_REQUIRED"
+
+    authenticated = client.get("/api/unknown", headers=_REMOTE_HEADERS)
+    assert authenticated.status_code == 404
+
+
+def test_remote_mode_allows_authenticated_remote_data_and_ai_routes(monkeypatch):
+    """Authenticated remote listeners reach REMOTE_DATA and enabled AI_REMOTE routes."""
+    _enable_remote_listener(monkeypatch, ai_disabled=False)
+    monkeypatch.delenv("LIFE_INDEX_HOST_AGENT_URL", raising=False)
+
+    mock_handshake = AsyncMock(return_value={"status": "ok"})
+    with patch("backend.features.system.router.run_handshake", mock_handshake):
+        handshake_resp = client.get("/api/v1/system/handshake", headers=_REMOTE_HEADERS)
+    assert handshake_resp.status_code == 200
+    assert handshake_resp.json()["ok"] is True
+
+    ask_resp = client.get("/api/ask/health", headers=_REMOTE_HEADERS)
+    assert ask_resp.status_code == 200
+    assert ask_resp.json()["state"] == "not_configured"
+
+
+# ── Exact ``/api`` root is gated like every other API path ─────────────────
+
+
+def test_exact_api_root_requires_session_on_remote_listeners(monkeypatch):
+    """/api enforces its declared REMOTE_DATA posture: 401 unauthenticated, 200 authed."""
+    _enable_remote_listener(monkeypatch)
+
+    unauthenticated = client.get("/api")
+    assert unauthenticated.status_code == 401
+    assert unauthenticated.json()["error"]["code"] == "PUBLIC_LINK_AUTH_REQUIRED"
+
+    authenticated = client.get("/api", headers=_REMOTE_HEADERS)
+    assert authenticated.status_code == 200
+    assert authenticated.json()["name"] == "Life Index GUI Backend"
+
+
+def test_exact_api_root_rejects_non_loopback_host_in_desktop_mode(monkeypatch):
+    """Desktop mode blocks a non-loopback Host on /api exactly like /api/*."""
+    monkeypatch.delenv("LIFE_INDEX_PUBLIC_LINK_AUTH_ENABLED", raising=False)
+    response = client.get("/api", headers={"Host": "evil.example.com:8000"})
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "HOST_NOT_ALLOWED"
+
+
+# ── Trailing-slash paths resolve their declared posture directly (no 307) ──
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "expected_code"),
+    [
+        ("GET", "/api/system/config/", "PUBLIC_LINK_AUTH_BLOCKED"),
+        ("POST", "/api/index/rebuild/", "PUBLIC_LINK_AUTH_BLOCKED"),
+        ("POST", "/api/maintenance/repair/apply/", "PUBLIC_LINK_AUTH_BLOCKED"),
+    ],
+)
+def test_remote_mode_trailing_slash_control_routes_403_directly(
+    monkeypatch: pytest.MonkeyPatch, method: str, path: str, expected_code: str
+) -> None:
+    """A trailing slash must not dodge (or redirect) a local-only control route."""
+    _enable_remote_listener(monkeypatch)
+
+    response = client.request(method, path, headers=_REMOTE_HEADERS)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == expected_code
+    # Answered by the middleware's declared posture — never a 307 redirect.
+    assert response.history == []
+
+
+def test_remote_mode_trailing_slash_ai_route_403_when_ai_disabled(monkeypatch):
+    """GET /api/host-agent/health/ fails closed on AI-disabled remote listeners."""
+    _enable_remote_listener(monkeypatch, ai_disabled=True)
+
+    response = client.get("/api/host-agent/health/", headers=_REMOTE_HEADERS)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "REMOTE_CHANNEL_AI_DISABLED"
+    assert response.history == []
+
+
+# ── B1: shared CLI compatibility gate at the real HTTP boundary ────────────
+
+
+def _incompatible_cli(version: str = "2.0.0"):
+    """Route every CLI spawn through a fake answering version probes with *version*.
+
+    Returns ``(spawned_args, patcher)``; ``spawned_args`` collects the argv of
+    every spawn (without the executable prefix).
+    """
+    spawned: list[list[str]] = []
+
+    def fake_subprocess_run(cmd, capture_output=False, env=None, timeout=None, **_kwargs):
+        args = list(cmd)[len(shlex.split(config.CLI_COMMAND)):]
+        spawned.append(args)
+        if args[:2] == ["version", "--json"]:
+            stdout = json.dumps(
+                {"package_version": version, "bootstrap_manifest": {"repo_version": version}}
+            ).encode("utf-8")
+        else:
+            stdout = b"{}"
+        return MagicMock(returncode=0, stdout=stdout, stderr=b"")
+
+    return spawned, patch(
+        "backend.core.cli_runner.subprocess.run", side_effect=fake_subprocess_run
+    )
+
+
+def test_incompatible_cli_dashboard_spawns_no_aggregate_or_index_tree(monkeypatch):
+    """GET /api/dashboard on a 2.0.0 CLI degrades every source to warnings
+    without spawning a single ``aggregate`` / ``index-tree`` subprocess."""
+    monkeypatch.delenv("LIFE_INDEX_PUBLIC_LINK_AUTH_ENABLED", raising=False)
+    spawned, patcher = _incompatible_cli()
+    with patcher:
+        response = client.get("/api/dashboard")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    # Sources degrade to explicit warnings and nulls — never fabricated zeros.
+    assert body["data"]["totals"] == {
+        "journal_count": None,
+        "month_entry_count": None,
+        "month_active_day_count": None,
+        "today_entry_count": None,
+    }
+    warning_codes = {warning["code"] for warning in body["data"]["warnings"]}
+    assert "CLI_ERROR" in warning_codes
+    assert "HEALTH_JOURNAL_COUNT_UNAVAILABLE" in warning_codes
+    # Zero aggregate / index-tree subprocesses — only version probes ran.
+    assert spawned and all(args[0] == "version" for args in spawned)

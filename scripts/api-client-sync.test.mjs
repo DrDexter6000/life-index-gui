@@ -43,4 +43,15 @@ assert.match(
   'src/api/generated.ts must be reported up to date',
 );
 
+const generatorTests = runCheck(
+  process.execPath,
+  ['scripts/generate-api-client.test.mjs'],
+  'node scripts/generate-api-client.test.mjs',
+);
+assert.match(
+  generatorTests.stdout,
+  /api client generator OK/,
+  'generate-api-client.test.mjs must report OK',
+);
+
 console.log('api client sync OK');

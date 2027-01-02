@@ -205,6 +205,14 @@ CLI_ERROR_TABLE: dict[str, MappedError] = {
         "CLI_UNAVAILABLE", 503, "Life Index CLI 暂不可用，请确认安装后重试",
         retryable=True, zero_commit=True,
     ),
+    "CLI_VERSION_UNSUPPORTED": MappedError(
+        "CLI_VERSION_UNSUPPORTED", 503, "Life Index CLI 版本过低，请先升级 CLI 后重试",
+        retryable=False, zero_commit=True,
+    ),
+    "CLI_VERSION_INVALID": MappedError(
+        "CLI_VERSION_INVALID", 503, "无法识别 Life Index CLI 版本，请确认安装后重试",
+        retryable=False, zero_commit=True,
+    ),
 }
 
 #: Fallback for CLI failures with no usable structured envelope. The raw

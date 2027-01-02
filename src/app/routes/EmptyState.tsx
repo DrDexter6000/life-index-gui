@@ -54,7 +54,7 @@ export default function EmptyState({ onWriteClick }: EmptyStateProps) {
         />
       </div>
 
-      <h1 className="text-2xl font-normal tracking-[0.08em] text-[var(--color-primary)] mb-3" style={{ fontFamily: 'var(--font-divine)' }}>
+      <h1 className="text-2xl font-normal tracking-[0.08em] text-[var(--color-primary)] mb-3 font-divine">
         {t('skyNotLit')}
       </h1>
       <p className="text-[0.9375rem] text-[var(--color-secondary)] mb-10 max-w-md">

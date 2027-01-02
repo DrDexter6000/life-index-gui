@@ -150,8 +150,7 @@ export default function DeletedEntries() {
         <header className="space-y-2">
           <p className="li-panel-kicker text-[var(--color-gold)]">{t('deletedEntriesKicker')}</p>
           <h1
-            className="text-2xl font-normal text-[var(--color-primary)]"
-            style={{ fontFamily: 'var(--font-divine)' }}
+            className="text-2xl font-normal text-[var(--color-primary)] font-divine"
           >
             {t('deletedEntriesTitle')}
           </h1>
@@ -168,8 +167,7 @@ export default function DeletedEntries() {
               <span>{t('restoreEntrySuccess', { title: restoredNotice.title })}</span>
               <Link
                 to={restoredNotice.href}
-                className="text-xs text-[var(--color-gold)] underline-offset-4 hover:underline"
-                style={{ fontFamily: 'var(--font-control)' }}
+                className="text-xs text-[var(--color-gold)] underline-offset-4 hover:underline font-control"
               >
                 {t('restoreOpenEntry')} →
               </Link>
@@ -220,7 +218,7 @@ export default function DeletedEntries() {
         ) : (
           <Slab intent="stage" className="p-6 max-sm:p-5">
             <div className="mb-4 flex items-baseline justify-between gap-3 border-b border-white/[0.06] pb-3">
-              <span className="text-xs text-[var(--color-muted)]" style={{ fontFamily: 'var(--font-order)' }}>
+              <span className="text-xs text-[var(--color-muted)] font-order">
                 {t('deletedEntriesCount', { count: data?.totalMatches ?? items.length })}
               </span>
             </div>
@@ -239,7 +237,7 @@ export default function DeletedEntries() {
                     className="flex flex-col gap-3 py-4 first:pt-1 last:pb-1 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-muted)]" style={{ fontFamily: 'var(--font-order)' }}>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-muted)] font-order">
                         <span className="text-[var(--color-gold)]">{kindLabel}</span>
                         {item.date && (
                           <>
@@ -267,8 +265,7 @@ export default function DeletedEntries() {
                       data-testid={`restore-entry-${item.relPath}`}
                       disabled={restoreMutation.isPending}
                       onClick={() => void handleRestore(item)}
-                      className="shrink-0 cursor-pointer self-start rounded-full border border-[var(--color-gold)]/40 bg-[var(--color-gold-10)] px-4 py-1.5 text-xs text-[var(--color-gold)] transition-colors hover:border-[var(--color-gold)]/70 hover:bg-[var(--color-gold-20)] disabled:cursor-not-allowed disabled:opacity-45 sm:self-center"
-                      style={{ fontFamily: 'var(--font-control)' }}
+                      className="shrink-0 cursor-pointer self-start rounded-full border border-[var(--color-gold)]/40 bg-[var(--color-gold-10)] px-4 py-1.5 text-xs text-[var(--color-gold)] transition-colors hover:border-[var(--color-gold)]/70 hover:bg-[var(--color-gold-20)] disabled:cursor-not-allowed disabled:opacity-45 sm:self-center font-control"
                     >
                       {isRestoring ? t('restoringEntry') : t('restoreEntryAction')}
                     </button>

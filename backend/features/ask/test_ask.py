@@ -282,6 +282,7 @@ def test_stream_upstream_connect_error_emits_structured_error_frame(
     assert response.headers["content-type"].startswith("text/event-stream")
     payload = _sse_error_payload(response.text)
     assert payload["code"] == "HOST_AGENT_STREAM_ERROR"
+    assert payload["source"] == "transport"
     assert payload["message"]
     assert "Traceback" not in response.text
     assert "connection refused" not in response.text
@@ -297,6 +298,7 @@ def test_stream_upstream_non_2xx_emits_error_frame(monkeypatch: pytest.MonkeyPat
     assert response.status_code == 200
     payload = _sse_error_payload(response.text)
     assert payload["code"] == "HOST_AGENT_STREAM_ERROR"
+    assert payload["source"] == "transport"
     assert "503" in payload["message"]
 
 
@@ -402,7 +404,57 @@ def test_orbit_config_relay_proxies_desktop_get_and_put(monkeypatch: pytest.Monk
     put_resp = client.put(
         "/api/ask/orbit-config",
         json={"provider": "openai", "model": "deepseek-chat", "api_key": "sk-123"},
+        headers={"X-Expected-Host-Agent-Url": "http://127.0.0.1:8791/"},
     )
     assert put_resp.status_code == 200
     assert put_resp.json()["data"]["api_key_set"] is True
     assert captured[1].url == httpx.URL("http://127.0.0.1:8791/config")
+
+
+def test_orbit_relays_reject_stale_expected_host_url_with_409(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LIFE_INDEX_HOST_AGENT_URL", "http://127.0.0.1:9791")
+    called = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal called
+        called = True
+        return httpx.Response(200, json={})
+
+    _patch_transport(monkeypatch, httpx.MockTransport(handler))
+    client = _client()
+    stale = {"X-Expected-Host-Agent-Url": "http://127.0.0.1:8791"}
+
+    get_resp = client.get("/api/ask/orbit-config", headers=stale)
+    put_resp = client.put(
+        "/api/ask/orbit-config",
+        json={"provider": "openai", "model": "deepseek-chat", "api_key": "sk-secret"},
+        headers=stale,
+    )
+    reset_resp = client.post("/api/ask/orbit-reset", headers=stale)
+
+    for resp in (get_resp, put_resp, reset_resp):
+        assert resp.status_code == 409
+        assert resp.json()["error"]["code"] == "HOST_AGENT_CHANGED"
+    assert called is False
+
+
+def test_orbit_relays_accept_percent_encoded_unicode_expected_host_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LIFE_INDEX_HOST_AGENT_URL", "http://127.0.0.1:8791/中文")
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(200, json={"cleared": True})
+
+    _patch_transport(monkeypatch, httpx.MockTransport(handler))
+    resp = _client().post(
+        "/api/ask/orbit-reset",
+        headers={"X-Expected-Host-Agent-Url": "http://127.0.0.1:8791/%E4%B8%AD%E6%96%87"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["data"] == {"cleared": True}
+    assert len(captured) == 1

@@ -112,20 +112,20 @@ export const JournalCard = memo(function JournalCard({
         <div className="relative flex w-18 flex-shrink-0 flex-col items-center justify-center px-2 py-5">
           <div className="journal-card-gold-line li-journal-card-line" aria-hidden="true" />
           <span
-            className="text-xs font-medium uppercase tracking-widest"
-            style={{ color: 'var(--color-gold)', fontFamily: 'var(--font-order)' }}
+            className="text-xs font-medium uppercase tracking-widest font-order"
+            style={{ color: 'var(--color-gold)' }}
           >
             {monthAbbr}
           </span>
           <span
-            className="mt-0.5 text-4xl font-light leading-none"
-            style={{ color: 'var(--color-primary)', fontFamily: 'var(--font-divine)' }}
+            className="mt-0.5 text-4xl font-light leading-none font-divine"
+            style={{ color: 'var(--color-primary)' }}
           >
             {dayNum}
           </span>
           <span
-            className="mt-0.5 text-xs tracking-wider"
-            style={{ color: 'var(--color-muted)', fontFamily: 'var(--font-order)' }}
+            className="mt-0.5 text-xs tracking-wider font-order"
+            style={{ color: 'var(--color-muted)' }}
           >
             {year}
           </span>
@@ -150,8 +150,7 @@ export const JournalCard = memo(function JournalCard({
                 <span
                   data-testid="journal-card-attachment-count"
                   aria-label={t('recallAttachmentCountAria', { count: attachmentCount })}
-                  className="inline-flex shrink-0 items-center gap-0.5 text-xs text-[var(--color-cyan)]/85"
-                  style={{ fontFamily: 'var(--font-order)' }}
+                  className="inline-flex shrink-0 items-center gap-0.5 text-xs text-[var(--color-cyan)]/85 font-order"
                 >
                   <span className="material-symbols-outlined text-sm leading-none" aria-hidden="true">
                     attach_file
@@ -162,8 +161,7 @@ export const JournalCard = memo(function JournalCard({
               {kindLabel && (
                 <span
                   data-testid={`journal-card-kind-${entryKind}`}
-                  className="shrink-0 text-xs uppercase tracking-widest text-[var(--color-muted)]"
-                  style={{ fontFamily: 'var(--font-order)' }}
+                  className="shrink-0 text-xs uppercase tracking-widest text-[var(--color-muted)] font-order"
                 >
                   {kindLabel}
                 </span>
@@ -173,8 +171,8 @@ export const JournalCard = memo(function JournalCard({
 
           {snippet.length > 0 && (
             <p
-              className="line-clamp-2 text-sm leading-relaxed"
-              style={{ fontFamily: 'var(--font-narrative)', color: 'var(--color-muted)' }}
+              className="line-clamp-2 text-sm leading-relaxed font-narrative"
+              style={{ color: 'var(--color-muted)' }}
             >
               <HighlightedText text={snippet} terms={highlightTerms} />
             </p>
@@ -188,9 +186,8 @@ export const JournalCard = memo(function JournalCard({
               return (
                 <span
                   key={topic}
-                  className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium uppercase tracking-wider"
+                  className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium uppercase tracking-wider font-control"
                   style={{
-                    fontFamily: 'var(--font-control)',
                     color: colors.text,
                     border: `1px solid ${colors.border}`,
                   }}
@@ -206,9 +203,8 @@ export const JournalCard = memo(function JournalCard({
               return (
                 <span
                   key={mood}
-                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium uppercase tracking-wider"
+                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium uppercase tracking-wider font-control"
                   style={{
-                    fontFamily: 'var(--font-control)',
                     color: colors.text,
                     border: `1px solid ${colors.border}`,
                   }}

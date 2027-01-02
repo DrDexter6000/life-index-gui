@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import type { ComponentProps } from 'react';
 import { HostAgentStreamPanel } from './HostAgentStreamPanel';
 import type { HostAgentStreamPhase } from '@/hooks/useHostAgent';
-import { APIClientError } from '@/lib/api-client';
+import { ApiClientError } from '@/api';
+import { hostAgentAPI } from '@/lib/api-client';
 
 vi.mock('@/hooks/useTranslation', () => ({
   useTranslation: () => ({
@@ -44,6 +45,30 @@ function renderPanel(overrides: Partial<ComponentProps<typeof HostAgentStreamPan
       {...overrides}
     />,
   );
+}
+
+const GENERIC_BODY = 'The Host Agent could not complete this request.';
+
+/** What the real stream client throws for one SSE payload. */
+async function streamFailure(sse: string): Promise<Error> {
+  const reader = {
+    read: vi.fn()
+      .mockResolvedValueOnce({ done: false, value: new TextEncoder().encode(sse) })
+      .mockResolvedValue({ done: true, value: undefined }),
+    cancel: vi.fn().mockResolvedValue(undefined),
+    releaseLock: vi.fn(),
+  };
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    { ok: true, status: 200, statusText: 'OK', body: { getReader: () => reader } } as unknown as Response,
+  );
+  try {
+    await hostAgentAPI.stream('q').next();
+  } catch (error) {
+    return error as Error;
+  } finally {
+    fetchSpy.mockRestore();
+  }
+  throw new Error('the stream did not fail');
 }
 
 describe('HostAgentStreamPanel', () => {
@@ -130,18 +155,35 @@ describe('HostAgentStreamPanel', () => {
     expect(screen.queryByTestId('host-agent-stream-retry')).not.toBeInTheDocument();
   });
 
-  it('shows the reason the host sent, but never raw client-side error text', () => {
-    renderPanel({
-      status: 'error',
-      phase: 'error',
-      error: new APIClientError('Host Agent 流在完成前中断。', 'HOST_AGENT_STREAM_ERROR', 200),
-    });
+  it.each([
+    'HOST_AGENT_STREAM_ERROR',
+    'SOME_NEW_HOST_CODE',
+    // A host frame may reuse a transport-sounding code; its origin decides, not its name.
+    'SCHEMA_ERROR',
+  ])('shows the reason carried by a host-agent error frame (%s)', async (code) => {
+    const error = await streamFailure(
+      `event: error\ndata: {"code":"${code}","message":"Host Agent 流在完成前中断。"}\n\n`,
+    );
+    renderPanel({ status: 'error', phase: 'error', error });
     expect(screen.getByTestId('host-agent-stream-error')).toHaveTextContent('Host Agent 流在完成前中断。');
+  });
 
-    cleanup();
-    renderPanel({ status: 'error', phase: 'error', error: new Error('Failed to fetch') });
-    expect(screen.getByTestId('host-agent-stream-error')).toHaveTextContent('The Host Agent could not complete this request.');
-    expect(screen.queryByText('Failed to fetch')).not.toBeInTheDocument();
+  it('never shows the text of a stream the client could not read', async () => {
+    const error = await streamFailure('event: final\ndata: {not-json}\n\n');
+    renderPanel({ status: 'error', phase: 'error', error });
+    expect(screen.getByTestId('host-agent-stream-error')).toHaveTextContent(GENERIC_BODY);
+    expect(screen.queryByText(error.message)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['an unknown transport code', new ApiClientError('socket reset', 200, 'BRAND_NEW_CODE', undefined, 'transport')],
+    ['an API envelope error', new ApiClientError('upstream refused', 200, 'BRAND_NEW_CODE', undefined, 'api')],
+    ['an untagged client error', new ApiClientError('socket reset', 200, 'HOST_AGENT_STREAM_ERROR')],
+    ['a network failure', new Error('Failed to fetch')],
+  ])('falls back to the translated body for %s', (_label, error) => {
+    renderPanel({ status: 'error', phase: 'error', error });
+    expect(screen.getByTestId('host-agent-stream-error')).toHaveTextContent(GENERIC_BODY);
+    expect(screen.queryByText(error.message)).not.toBeInTheDocument();
   });
 
   it('shows cancellation as a terminal neutral state', () => {

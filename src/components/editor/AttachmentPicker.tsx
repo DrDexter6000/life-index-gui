@@ -44,13 +44,13 @@ export function AttachmentPicker({ rows, onAdd, onRemove }: AttachmentPickerProp
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="li-ghost-btn inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium max-sm:min-h-10"
-          style={{ fontFamily: 'var(--font-control)', letterSpacing: '0.06em' }}
+          className="li-ghost-btn inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium max-sm:min-h-10 font-control"
+          style={{ letterSpacing: '0.06em' }}
         >
           <span className="material-symbols-outlined text-base" aria-hidden="true">attach_file</span>
           <span>{t('uploadAttachment')}</span>
         </button>
-        <p className="text-xs text-[var(--color-muted)]" style={{ fontFamily: 'var(--font-order)' }}>
+        <p className="text-xs text-[var(--color-muted)] font-order">
           {t('uploadHint')}
         </p>
       </div>
@@ -73,7 +73,7 @@ export function AttachmentPicker({ rows, onAdd, onRemove }: AttachmentPickerProp
                 )}
                 <span className="truncate text-sm text-[var(--color-primary)]">{row.name}</span>
                 {row.sizeBytes != null && (
-                  <span className="shrink-0 text-xs text-[var(--color-muted)]" style={{ fontFamily: 'var(--font-order)' }}>
+                  <span className="shrink-0 text-xs text-[var(--color-muted)] font-order">
                     {(row.sizeBytes / 1024).toFixed(1)} KB
                   </span>
                 )}

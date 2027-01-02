@@ -19,25 +19,59 @@ param(
   [int]$TunnelVerifyAttempts = 12,
   [int]$TunnelVerifyDelaySeconds = 3,
   [switch]$SkipBackend,
-  [switch]$SkipFrontend
+  [switch]$SkipFrontend,
+  [string]$IssuedAt = "",
+  [int]$BackendReadyTimeoutSeconds = 25
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 
-# --- Fail-closed auth validation: if any one is provided, all three must be non-empty ---
-$authProvided = @(
-  ![string]::IsNullOrWhiteSpace($SessionToken),
-  ![string]::IsNullOrWhiteSpace($OneTimeCode),
-  ![string]::IsNullOrWhiteSpace($CodeExpiresAt)
-)
-if ($authProvided -contains $true -and $authProvided -contains $false) {
-  throw "Auth fail-closed: when any of -SessionToken, -OneTimeCode, -CodeExpiresAt is provided, all three must be non-empty."
+function New-TunnelFailure {
+  param(
+    [Parameter(Mandatory = $true)][string]$Code,
+    [Parameter(Mandatory = $false)][string]$Message = ""
+  )
+  return [pscustomobject]@{
+    TunnelErrorCode = $Code
+    TunnelErrorMessage = $Message
+  }
 }
 
-$RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
-$FrontendUrl = "http://127.0.0.1:$FrontendPort"
-$BackendUrl = "http://127.0.0.1:$BackendPort"
+function Write-StructuredTunnelError {
+  param(
+    [Parameter(Mandatory = $true)][string]$Code,
+    [Parameter(Mandatory = $false)][string]$Message = ""
+  )
+  $payload = [ordered]@{
+    ok = $false
+    errorCode = $Code
+    message = $Message
+  }
+  [Console]::Error.WriteLine(($payload | ConvertTo-Json -Compress))
+  exit 1
+}
+
+function Resolve-TunnelFailure {
+  param([object]$ErrorRecord)
+  $target = $null
+  if ($ErrorRecord -and $ErrorRecord.PSObject.Properties["TargetObject"]) {
+    $target = $ErrorRecord.TargetObject
+  }
+  if ($target -and $target.PSObject.Properties["TunnelErrorCode"]) {
+    return @{
+      Code = [string]$target.TunnelErrorCode
+      Message = [string]$target.TunnelErrorMessage
+    }
+  }
+  $message = if ($ErrorRecord -and $ErrorRecord.Exception -and $ErrorRecord.Exception.Message) {
+    [string]$ErrorRecord.Exception.Message
+  } else {
+    "Cloudflare tunnel startup failed."
+  }
+  return @{ Code = "TUNNEL_START_FAILED"; Message = $message }
+}
 
 function New-EnvMap {
   param([hashtable]$Extra)
@@ -95,13 +129,13 @@ function New-LaunchPlan {
   $backendEnv = New-EnvMap @{
     LIFE_INDEX_PUBLIC_LINK_OPS_DISABLED = "1"
     LIFE_INDEX_REMOTE_AI_DISABLED = "1"
+    LIFE_INDEX_PUBLIC_LINK_SESSION_TOKEN = $SessionToken
+    LIFE_INDEX_PUBLIC_LINK_ONE_TIME_CODE = $OneTimeCode
+    LIFE_INDEX_PUBLIC_LINK_CODE_EXPIRES_AT = $CodeExpiresAt
   }
-
-  # Pass public-link auth env vars when provided.
-  if ($authProvided -notcontains $false) {
-    $backendEnv["LIFE_INDEX_PUBLIC_LINK_SESSION_TOKEN"] = $SessionToken
-    $backendEnv["LIFE_INDEX_PUBLIC_LINK_ONE_TIME_CODE"] = $OneTimeCode
-    $backendEnv["LIFE_INDEX_PUBLIC_LINK_CODE_EXPIRES_AT"] = $CodeExpiresAt
+  # Lets the listener reject these credentials after a later revocation.
+  if (![string]::IsNullOrWhiteSpace($IssuedAt)) {
+    $backendEnv["LIFE_INDEX_PUBLIC_LINK_ISSUED_AT"] = $IssuedAt
   }
 
   $frontendEnv = @{
@@ -248,6 +282,10 @@ function Start-LoggedProcess {
       -PassThru
   }
 
+  # Keep the handle so HasExited and ExitCode stay readable.
+  $processHandles[$Name] = $process
+  $null = $process.Handle
+
   return [ordered]@{
     name = $Name
     pid = $process.Id
@@ -257,33 +295,39 @@ function Start-LoggedProcess {
 }
 
 function Assert-CommandAvailable {
-  param([string]$Command)
+  param(
+    [string]$Command,
+    [string]$MissingErrorCode = "TUNNEL_COMMAND_MISSING"
+  )
 
   if ($Command -match "[\\/]" -or $Command -match "^[A-Za-z]:") {
     if (!(Test-Path -LiteralPath $Command)) {
-      throw "Required command not found: $Command"
+      throw (New-TunnelFailure -Code $MissingErrorCode -Message "Required command not found: $Command")
     }
     return
   }
 
   if (!(Get-Command $Command -ErrorAction SilentlyContinue)) {
-    throw "Required command not found on PATH: $Command"
+    throw (New-TunnelFailure -Code $MissingErrorCode -Message "Required command not found on PATH: $Command")
   }
 }
 
 function Resolve-CommandPath {
-  param([string]$Command)
+  param(
+    [string]$Command,
+    [string]$MissingErrorCode = "TUNNEL_COMMAND_MISSING"
+  )
 
   if ($Command -match "[\\/]" -or $Command -match "^[A-Za-z]:") {
     if (!(Test-Path -LiteralPath $Command)) {
-      throw "Required command not found: $Command"
+      throw (New-TunnelFailure -Code $MissingErrorCode -Message "Required command not found: $Command")
     }
     return (Resolve-Path -LiteralPath $Command).Path
   }
 
   $resolved = Get-Command $Command -ErrorAction SilentlyContinue | Select-Object -First 1
   if (!$resolved) {
-    throw "Required command not found on PATH: $Command"
+    throw (New-TunnelFailure -Code $MissingErrorCode -Message "Required command not found on PATH: $Command")
   }
   return $resolved.Source
 }
@@ -326,9 +370,10 @@ function Test-LoopbackPortBindable {
   }
 }
 
-function Assert-FrontendPortAvailable {
+function Assert-PortAvailable {
   param(
     [int]$Port,
+    [string]$Role,
     [bool]$Skip
   )
 
@@ -349,13 +394,14 @@ function Assert-FrontendPortAvailable {
     "port $Port could not be bound on 127.0.0.1 (listener probe unavailable or occupied)"
   }
 
+  $target = $Role.ToLowerInvariant()
   $message = @(
-    "Frontend port $Port is already in use;"
-    "refusing to launch Cloudflare tunnel because it would expose the existing listener instead of the requested frontend."
-    "Stop the process, choose a different -FrontendPort, or pass -SkipFrontend when intentionally reusing an existing frontend."
+    "$Role port $Port is already in use;"
+    "refusing to launch Cloudflare tunnel because it would expose the existing listener instead of the requested $target."
+    "Stop the process, choose a different -${Role}Port, or pass -Skip$Role when intentionally reusing an existing $target."
     "Listeners: $summary"
   ) -join " "
-  throw $message
+  throw (New-TunnelFailure -Code "TUNNEL_PORT_IN_USE" -Message $message)
 }
 
 function Stop-StartedProcesses {
@@ -418,111 +464,232 @@ function Test-TunnelUrlReachability {
   return $result
 }
 
-$PythonPath = Resolve-PythonPath -Requested $PythonPath -Root $RepoRoot
-$plan = New-LaunchPlan
+function Invoke-LoopbackProbe {
+  param([string]$Url)
 
-if ($DryRun) {
-  $plan | ConvertTo-Json -Depth 12
-  exit 0
+  # $null means "nothing answered yet". No proxy, no redirects: only the
+  # process listening on this loopback port may answer.
+  $request = [System.Net.HttpWebRequest]::Create($Url)
+  $request.Proxy = $null
+  $request.AllowAutoRedirect = $false
+  $request.Timeout = 5000
+  $request.ReadWriteTimeout = 5000
+  $response = $null
+  try {
+    try {
+      $response = $request.GetResponse()
+    } catch {
+      # 4xx/5xx arrive as a WebException that carries the response.
+      $inner = $_.Exception
+      while ($inner -and !($inner -is [System.Net.WebException])) {
+        $inner = $inner.InnerException
+      }
+      if ($inner) {
+        $response = $inner.Response
+      }
+    }
+    if (!$response) {
+      return $null
+    }
+    $reader = [System.IO.StreamReader]::new($response.GetResponseStream())
+    return @{ Status = [int]$response.StatusCode; Body = $reader.ReadToEnd() }
+  } catch {
+    return $null
+  } finally {
+    if ($response) {
+      $response.Close()
+    }
+  }
 }
 
-Assert-CommandAvailable $CloudflaredPath
-Assert-CommandAvailable $PythonPath
-Assert-CommandAvailable $NpmPath
-
-$CloudflaredPath = Resolve-CommandPath $CloudflaredPath
-$PythonPath = Resolve-CommandPath $PythonPath
-$NpmPath = Resolve-CommandPath $NpmPath
-
-# Only validate DataDir existence when explicitly provided.
-if (![string]::IsNullOrWhiteSpace($DataDir) -and !(Test-Path -LiteralPath $DataDir)) {
-  throw "DataDir does not exist: $DataDir"
+function Test-AuthRequiredBody {
+  param([string]$Body)
+  try {
+    return (($Body | ConvertFrom-Json).error.code -eq "PUBLIC_LINK_AUTH_REQUIRED")
+  } catch {
+    return $false
+  }
 }
 
-Assert-FrontendPortAvailable -Port $FrontendPort -Skip ([bool]$SkipFrontend)
+function Assert-AuthenticatedBackend {
+  param(
+    [string]$Url,
+    [object]$Process,
+    [int]$TimeoutSeconds,
+    [string]$LogRoot
+  )
 
-if (!$LogDir) {
-  $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-  $LogDir = Join-Path ([string]$RepoRoot) ".tmp\mobile-tunnel-logs\$stamp"
+  $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+  while ($true) {
+    if ($Process -and $Process.HasExited) {
+      throw (New-TunnelFailure -Code "TUNNEL_START_FAILED" -Message "Backend exited before it was ready. Check logs: $LogRoot")
+    }
+    $probe = Invoke-LoopbackProbe -Url $Url
+    if ($probe) {
+      if ($probe.Status -ne 401 -or !(Test-AuthRequiredBody -Body $probe.Body)) {
+        throw (New-TunnelFailure -Code "TUNNEL_START_FAILED" -Message "Backend at $Url answered HTTP $($probe.Status) without requiring a public-link session; refusing to open the tunnel.")
+      }
+      # If our backend died, whatever answered is not the process we started.
+      if (!($Process -and $Process.HasExited)) {
+        return
+      }
+      continue
+    }
+    if ([DateTime]::UtcNow -ge $deadline) {
+      throw (New-TunnelFailure -Code "TUNNEL_START_FAILED" -Message "Backend did not become ready within $TimeoutSeconds seconds. Check logs: $LogRoot")
+    }
+    Start-Sleep -Milliseconds 250
+  }
 }
-New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
 $started = @()
-if (!$SkipBackend) {
-  $started += Start-LoggedProcess -Name "backend" -Command $PythonPath -Arguments $plan.backend.args -Environment $plan.backend.env -LogRoot $LogDir
-}
-if (!$SkipFrontend) {
-  $nodePrefix = ""
-  if ($NodePath) {
-    if (!(Test-Path -LiteralPath $NodePath)) {
-      throw "NodePath does not exist: $NodePath"
+$processHandles = @{}
+try {
+  # Fail closed: an unauthenticated tunnel is never planned or launched.
+  if ([string]::IsNullOrWhiteSpace($SessionToken) -or
+      [string]::IsNullOrWhiteSpace($OneTimeCode) -or
+      [string]::IsNullOrWhiteSpace($CodeExpiresAt)) {
+    throw (New-TunnelFailure -Code "TUNNEL_AUTH_INVALID" -Message "Auth fail-closed: -SessionToken, -OneTimeCode and -CodeExpiresAt are all required. Use 'npm run remote-link:start' or the GUI Public Link button, which generate them.")
+  }
+  if ([string]::IsNullOrWhiteSpace($IssuedAt)) {
+    $IssuedAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds().ToString()
+  }
+
+  $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
+  $FrontendUrl = "http://127.0.0.1:$FrontendPort"
+  $BackendUrl = "http://127.0.0.1:$BackendPort"
+  $PythonPath = Resolve-PythonPath -Requested $PythonPath -Root $RepoRoot
+  $plan = New-LaunchPlan
+
+  if ($DryRun) {
+    $plan | ConvertTo-Json -Depth 12
+    exit 0
+  }
+
+  Assert-CommandAvailable $CloudflaredPath -MissingErrorCode "TUNNEL_CLOUDFLARED_MISSING"
+  Assert-CommandAvailable $PythonPath -MissingErrorCode "TUNNEL_COMMAND_MISSING"
+  Assert-CommandAvailable $NpmPath -MissingErrorCode "TUNNEL_COMMAND_MISSING"
+
+  $CloudflaredPath = Resolve-CommandPath $CloudflaredPath -MissingErrorCode "TUNNEL_CLOUDFLARED_MISSING"
+  $PythonPath = Resolve-CommandPath $PythonPath -MissingErrorCode "TUNNEL_COMMAND_MISSING"
+  $NpmPath = Resolve-CommandPath $NpmPath -MissingErrorCode "TUNNEL_COMMAND_MISSING"
+
+  # Only validate DataDir existence when explicitly provided.
+  if (![string]::IsNullOrWhiteSpace($DataDir) -and !(Test-Path -LiteralPath $DataDir)) {
+    throw (New-TunnelFailure -Code "TUNNEL_DATA_DIR_MISSING" -Message "DataDir does not exist: $DataDir")
+  }
+
+  if (!$SkipFrontend -and $NodePath -and !(Test-Path -LiteralPath $NodePath)) {
+    throw (New-TunnelFailure -Code "TUNNEL_COMMAND_MISSING" -Message "NodePath does not exist: $NodePath")
+  }
+
+  # Both ports are checked before anything starts: a foreign listener on either
+  # one would end up behind the public URL.
+  if (!$SkipBackend -and !$SkipFrontend -and $FrontendPort -eq $BackendPort) {
+    throw (New-TunnelFailure -Code "TUNNEL_PORT_IN_USE" -Message "-FrontendPort and -BackendPort must differ; both are $BackendPort.")
+  }
+  Assert-PortAvailable -Port $FrontendPort -Role "Frontend" -Skip ([bool]$SkipFrontend)
+  Assert-PortAvailable -Port $BackendPort -Role "Backend" -Skip ([bool]$SkipBackend)
+
+  if (!$LogDir) {
+    $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+    $LogDir = Join-Path ([string]$RepoRoot) ".tmp\mobile-tunnel-logs\$stamp"
+  }
+  New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+
+  if (!$SkipBackend) {
+    $started += Start-LoggedProcess -Name "backend" -Command $PythonPath -Arguments $plan.backend.args -Environment $plan.backend.env -LogRoot $LogDir
+  }
+  if (!$SkipFrontend) {
+    $nodePrefix = ""
+    if ($NodePath) {
+      $nodePrefix = Split-Path -Parent $NodePath
     }
-    $nodePrefix = Split-Path -Parent $NodePath
+    $started += Start-LoggedProcess -Name "frontend" -Command $NpmPath -Arguments $plan.frontend.args -Environment $plan.frontend.env -LogRoot $LogDir -ExtraPathPrefix $nodePrefix
   }
-  $started += Start-LoggedProcess -Name "frontend" -Command $NpmPath -Arguments $plan.frontend.args -Environment $plan.frontend.env -LogRoot $LogDir -ExtraPathPrefix $nodePrefix
+
+  # Nothing is exposed until both the backend (when managed/proxied) AND the
+  # actual public target ($FrontendUrl) demand a public-link session.
+  if (!$SkipBackend -or !$SkipFrontend) {
+    Assert-AuthenticatedBackend -Url "$BackendUrl/api/health" -Process $processHandles["backend"] -TimeoutSeconds $BackendReadyTimeoutSeconds -LogRoot $LogDir
+  }
+  Assert-AuthenticatedBackend -Url "$FrontendUrl/api/health" -Process $processHandles["frontend"] -TimeoutSeconds $BackendReadyTimeoutSeconds -LogRoot $LogDir
+
+  $cloudflared = Start-LoggedProcess -Name "cloudflared" -Command $CloudflaredPath -Arguments $plan.cloudflared.args -Environment @{} -LogRoot $LogDir
+  $started += $cloudflared
+
+  $combinedLog = $cloudflared.stdout
+  $tunnelUrl = $null
+  $cloudflaredExitedEarly = $false
+  for ($i = 0; $i -lt $TunnelUrlWaitSeconds; $i++) {
+    Start-Sleep -Seconds 1
+    $content = ""
+    if (Test-Path -LiteralPath $combinedLog) {
+      $content += Get-Content -LiteralPath $combinedLog -Raw -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $cloudflared.stderr) {
+      $content += "`n" + (Get-Content -LiteralPath $cloudflared.stderr -Raw -ErrorAction SilentlyContinue)
+    }
+    $match = [regex]::Match($content, "https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+    if ($match.Success) {
+      $tunnelUrl = $match.Value
+      break
+    }
+
+    $cloudflaredProcess = Get-Process -Id ([int]$cloudflared.pid) -ErrorAction SilentlyContinue
+    if (!$cloudflaredProcess) {
+      $cloudflaredExitedEarly = $true
+      break
+    }
+  }
+
+  if (!$tunnelUrl) {
+    Stop-StartedProcesses -Processes $started
+    $started = @()
+    if ($cloudflaredExitedEarly) {
+      throw (New-TunnelFailure -Code "TUNNEL_CLOUDFLARED_EXITED" -Message "cloudflared exited before emitting a URL. Check logs: $LogDir")
+    }
+    throw (New-TunnelFailure -Code "TUNNEL_URL_TIMEOUT" -Message "Cloudflare Quick Tunnel URL was not found within $TunnelUrlWaitSeconds seconds. Check logs: $LogDir")
+  }
+  Write-Verbose "Mobile Cloudflare Quick Tunnel ready: $tunnelUrl"
+
+  $tunnelVerification = [ordered]@{
+    enabled = [bool]$VerifyTunnelUrl
+    status = "not_checked"
+    attempts = $TunnelVerifyAttempts
+    delaySeconds = $TunnelVerifyDelaySeconds
+    lastError = $null
+  }
+
+  if ($VerifyTunnelUrl -and $tunnelUrl) {
+    $tunnelVerification = Test-TunnelUrlReachability `
+      -Url $tunnelUrl `
+      -Attempts $TunnelVerifyAttempts `
+      -DelaySeconds $TunnelVerifyDelaySeconds
+  }
+
+  if ($processHandles["backend"] -and $processHandles["backend"].HasExited) {
+    throw (New-TunnelFailure -Code "TUNNEL_START_FAILED" -Message "Backend exited while the tunnel was starting. Check logs: $LogDir")
+  }
+
+  [ordered]@{
+    frontendUrl = $FrontendUrl
+    backendUrl = $BackendUrl
+    tunnelUrl = $tunnelUrl
+    cloudflaredExitedEarly = $cloudflaredExitedEarly
+    tunnelVerification = $tunnelVerification
+    logDir = $LogDir
+    processes = $started
+  } | ConvertTo-Json -Depth 8
+} catch {
+  $caughtError = $_
+  try {
+    if ($started.Count -gt 0) {
+      Stop-StartedProcesses -Processes $started
+    }
+  } catch {
+    # Best-effort cleanup after failed tunnel startup.
+  }
+  $failure = Resolve-TunnelFailure -ErrorRecord $caughtError
+  Write-StructuredTunnelError -Code $failure.Code -Message $failure.Message
 }
-
-$cloudflared = Start-LoggedProcess -Name "cloudflared" -Command $CloudflaredPath -Arguments $plan.cloudflared.args -Environment @{} -LogRoot $LogDir
-$started += $cloudflared
-
-$combinedLog = $cloudflared.stdout
-$tunnelUrl = $null
-$cloudflaredExitedEarly = $false
-for ($i = 0; $i -lt $TunnelUrlWaitSeconds; $i++) {
-  Start-Sleep -Seconds 1
-  $content = ""
-  if (Test-Path -LiteralPath $combinedLog) {
-    $content += Get-Content -LiteralPath $combinedLog -Raw -ErrorAction SilentlyContinue
-  }
-  if (Test-Path -LiteralPath $cloudflared.stderr) {
-    $content += "`n" + (Get-Content -LiteralPath $cloudflared.stderr -Raw -ErrorAction SilentlyContinue)
-  }
-  $match = [regex]::Match($content, "https://[a-zA-Z0-9-]+\.trycloudflare\.com")
-  if ($match.Success) {
-    $tunnelUrl = $match.Value
-    break
-  }
-
-  $cloudflaredProcess = Get-Process -Id ([int]$cloudflared.pid) -ErrorAction SilentlyContinue
-  if (!$cloudflaredProcess) {
-    $cloudflaredExitedEarly = $true
-    break
-  }
-}
-
-if (!$tunnelUrl) {
-  Stop-StartedProcesses -Processes $started
-  $failureMessage = "Cloudflare Quick Tunnel URL was not found within $TunnelUrlWaitSeconds seconds."
-  if ($cloudflaredExitedEarly) {
-    $failureMessage += " cloudflared exited before emitting a URL."
-  }
-  throw "$failureMessage Check logs: $LogDir"
-} else {
-  Write-Host "Mobile Cloudflare Quick Tunnel ready:"
-  Write-Host $tunnelUrl
-}
-
-$tunnelVerification = [ordered]@{
-  enabled = [bool]$VerifyTunnelUrl
-  status = "not_checked"
-  attempts = $TunnelVerifyAttempts
-  delaySeconds = $TunnelVerifyDelaySeconds
-  lastError = $null
-}
-
-if ($VerifyTunnelUrl -and $tunnelUrl) {
-  $tunnelVerification = Test-TunnelUrlReachability `
-    -Url $tunnelUrl `
-    -Attempts $TunnelVerifyAttempts `
-    -DelaySeconds $TunnelVerifyDelaySeconds
-}
-
-[ordered]@{
-  frontendUrl = $FrontendUrl
-  backendUrl = $BackendUrl
-  tunnelUrl = $tunnelUrl
-  cloudflaredExitedEarly = $cloudflaredExitedEarly
-  tunnelVerification = $tunnelVerification
-  logDir = $LogDir
-  processes = $started
-} | ConvertTo-Json -Depth 8

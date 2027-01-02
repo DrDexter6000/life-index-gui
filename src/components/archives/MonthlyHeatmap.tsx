@@ -217,8 +217,7 @@ export function MonthlyHeatmap({
                   <span
                     role="tooltip"
                     data-testid={`heatmap-tooltip-${date}`}
-                    className={`pointer-events-none absolute bottom-full z-20 mb-2 whitespace-nowrap rounded-lg border border-[var(--color-gold-30)] bg-[var(--color-void)] px-2.5 py-1 text-xs text-[var(--color-primary)] opacity-0 shadow-lg transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100 ${tooltipAlignClass}`}
-                    style={{ fontFamily: 'var(--font-order)' }}
+                    className={`pointer-events-none absolute bottom-full z-20 mb-2 whitespace-nowrap rounded-lg border border-[var(--color-gold-30)] bg-[var(--color-void)] px-2.5 py-1 text-xs text-[var(--color-primary)] opacity-0 shadow-lg transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100 ${tooltipAlignClass} font-order`}
                   >
                     {tooltipText}
                   </span>

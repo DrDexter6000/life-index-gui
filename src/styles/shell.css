@@ -1,0 +1,263 @@
+/* ==========
+   Shell — app frame and page composition.
+   Page shell, top navigation veil, page composition rhythm and the home hero.
+   ========== */
+
+.li-page-shell {
+  width: 100%;
+  max-width: var(--spacing-container-max);
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 2.5vw, 1.5rem);
+}
+
+.li-main-shell {
+  position: fixed;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding-top: var(--layout-nav-clearance);
+  padding-bottom: calc(var(--layout-page-bottom-clearance) + var(--keyboard-inset, 0px));
+}
+
+.li-main-shell:has(.li-page-shell--hero) {
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+.li-main-shell:has(.li-page-shell--write-compact) {
+  padding-bottom: calc(1rem + var(--keyboard-inset, 0px));
+}
+
+.li-page-shell--write-compact .the-core-composition {
+  min-height: 0;
+}
+
+.li-page-shell--hero {
+  position: relative;
+  height: var(--layout-hero-height);
+  max-height: var(--layout-hero-height);
+  overflow: hidden;
+}
+
+.li-page-shell--hero .li-page-composition {
+  height: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding-top: 0;
+}
+
+/* Single-viewport centered surfaces (e.g. module blueprint previews) avoid phantom
+   scrollbars when content fits within the viewport, while remaining scrollable on
+   tiny viewports where content genuinely exceeds screen height. */
+.li-main-shell:has(.li-page-shell--viewport-fit) {
+  min-height: 100dvh;
+  padding-bottom: calc(1.5rem + var(--keyboard-inset, 0px));
+}
+
+.li-page-shell--viewport-fit {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: calc(100dvh - var(--layout-nav-clearance) - 1.5rem);
+  padding-top: 0;
+}
+
+/* Extended non-interactive feathered top-nav veil — soft skirt clears page headlines */
+.top-nav::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 -1rem 0;
+  background: var(--color-nav-bg-gradient);
+  pointer-events: none;
+  z-index: -1;
+}
+
+@media (max-width: 640px) {
+  :root {
+    --layout-nav-clearance: var(--layout-nav-clearance-mobile);
+  }
+
+  .top-nav {
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+
+  .top-nav-brand {
+    min-height: 2.5rem;
+    gap: 0.5rem;
+    transform: translateY(2px);
+  }
+
+  .top-nav-brand-orb {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+
+  .top-nav-brand-dot {
+    width: 0.4375rem;
+    height: 0.4375rem;
+  }
+
+  .top-nav-brand-ring {
+    width: 1rem;
+    height: 1rem;
+  }
+
+  .top-nav-brand-halo {
+    width: 1.3125rem;
+    height: 1.3125rem;
+  }
+
+  .top-nav-brand-text {
+    font-size: var(--text-nav-logo-mobile);
+    line-height: 1;
+    letter-spacing: 0.13em;
+  }
+
+  .top-nav-brand-separator {
+    font-size: 0.6rem;
+    margin-inline: 0.125rem;
+  }
+
+  .top-nav-brand-cn {
+    transform: none !important;
+  }
+}
+
+.li-page-composition {
+  --li-page-top: clamp(1.25rem, 3.2dvh, 2rem);
+  --li-page-header-gap: clamp(1.75rem, 3.75dvh, 2.5rem);
+  --li-page-section-gap: clamp(1rem, 2.25dvh, 1.5rem);
+  min-height: calc(100dvh - var(--layout-nav-clearance) - var(--layout-page-bottom-clearance));
+  padding-top: var(--li-page-top);
+}
+
+.li-page-composition--dashboard {
+  --li-page-header-gap: clamp(2rem, 4.5dvh, 3rem);
+}
+
+.li-page-header {
+  margin: 0 auto var(--li-page-header-gap);
+  text-align: center;
+}
+
+.li-page-title {
+  max-width: min(100%, 68rem);
+  margin-inline: auto;
+  color: var(--color-primary);
+  font-size: var(--text-page-title);
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: 0.035em;
+  text-wrap: balance;
+  text-shadow: 0 0 40px rgba(0,0,0,0.9), 0 0 80px rgba(0,0,0,0.6), 0 0 120px rgba(0,0,0,0.3), 0 0 20px rgba(0,0,0,0.9);
+}
+
+.li-workbench {
+  width: 100%;
+  max-width: var(--spacing-content-max);
+  margin-inline: auto;
+}
+
+.li-workbench--wide {
+  max-width: var(--spacing-container-max);
+}
+
+.li-control-row {
+  margin-bottom: var(--li-page-section-gap);
+}
+
+.the-core-composition {
+  transition: opacity 1200ms var(--ease-smooth);
+}
+
+.home-greeting-slot {
+  min-height: clamp(2rem, 4dvh, 2.75rem);
+  transition: opacity 1100ms var(--ease-symmetric);
+}
+
+.home-greeting {
+  margin: 0 auto;
+}
+
+.hero-screen-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding-top: var(--hero-welcome-top-slot);
+  cursor: var(--cursor-starweaver-action), pointer;
+}
+
+.hero-screen-layer:active {
+  cursor: var(--cursor-starweaver-press), pointer;
+}
+
+.hero-welcome-copy {
+  position: relative;
+  padding: 2rem clamp(1rem, 4vw, 4rem);
+  border-radius: 24px;
+  opacity: 0;
+  transform: translateY(-18px);
+  animation: hero-welcome-reveal 2.2s var(--ease-smooth) 0.8s both;
+}
+
+.hero-welcome-copy::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: radial-gradient(ellipse 70% 60% at 50% 50%, rgba(0,0,0,0.2) 0%, rgba(0,0,0,0.12) 50%, transparent 80%);
+  pointer-events: none;
+}
+
+.hero-weave-prompt {
+  margin-top: auto;
+  padding-bottom: var(--hero-prompt-bottom-slot);
+  opacity: 0;
+  animation: hero-prompt-reveal 1.4s var(--ease-smooth) 2.55s both, hero-prompt-breathe 2.6s ease-in-out 3.95s infinite;
+}
+
+.write-drawer-slot {
+  width: 100%;
+  max-width: var(--spacing-content-max);
+  margin-inline: auto;
+  overflow: hidden;
+}
+
+/* Inside the clipped slot, so the gap folds away with the drawer. */
+.write-drawer-slot > * {
+  margin-top: var(--write-drawer-gap);
+}
+
+.home-greeting-title--en {
+  max-width: min(100%, 62rem);
+  letter-spacing: 0.02em;
+}
+
+@media (max-width: 900px) {
+  .li-page-composition {
+    --li-page-top: clamp(1.25rem, 3dvh, 2rem);
+    --li-page-header-gap: clamp(1rem, 2.5dvh, 1.5rem);
+    min-height: calc(100dvh - var(--layout-nav-clearance) - var(--layout-page-bottom-clearance));
+  }
+
+  .li-page-title {
+    letter-spacing: 0.025em;
+  }
+}
+
+@media (max-width: 640px) {
+  .li-page-composition {
+    --li-page-top: var(--layout-page-top-mobile);
+    --write-editor-min-height: min(144px, 18lvh);
+  }
+}

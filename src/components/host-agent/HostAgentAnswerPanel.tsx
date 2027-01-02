@@ -428,8 +428,7 @@ export function HostAgentAnswerPanel({ response, elapsedMs, onContinueSearch }: 
       }}
     >
       <div
-        className="mb-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-[var(--color-hairline)] pb-3 text-xs text-[var(--color-secondary)]"
-        style={{ fontFamily: 'var(--font-order)' }}
+        className="mb-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-[var(--color-hairline)] pb-3 text-xs text-[var(--color-secondary)] font-order"
       >
         <span
           className="inline-flex items-center gap-1.5 tracking-wider uppercase"
@@ -491,7 +490,7 @@ export function HostAgentAnswerPanel({ response, elapsedMs, onContinueSearch }: 
         data-testid="host-agent-summary-advice"
         style={sectionAnimationStyle(1)}
       >
-        <h4 className="mb-2 text-sm text-[var(--color-gold)]" style={{ fontFamily: 'var(--font-control)' }}>
+        <h4 className="mb-2 text-sm text-[var(--color-gold)] font-control">
           {lang === 'en' ? 'Summary & Recommendations' : '总结归纳·建议'}
         </h4>
         {summary ? (
@@ -500,9 +499,9 @@ export function HostAgentAnswerPanel({ response, elapsedMs, onContinueSearch }: 
           </div>
         ) : (
           <p
-            className="text-xs"
+            className="text-xs font-order"
             data-testid="host-agent-answer"
-            style={{ color: 'var(--color-muted)', fontFamily: 'var(--font-order)' }}
+            style={{ color: 'var(--color-muted)' }}
           >
             {lang === 'en'
               ? 'The host agent did not provide a summary or recommendations.'
@@ -517,16 +516,16 @@ export function HostAgentAnswerPanel({ response, elapsedMs, onContinueSearch }: 
                 <li key={`${insight.theme ?? 'insight'}-${index}`}>
                   {insight.theme && (
                     <p
-                      className="mb-1 text-sm"
-                      style={{ color: 'var(--color-primary)', fontFamily: 'var(--font-control)' }}
+                      className="mb-1 text-sm font-control"
+                      style={{ color: 'var(--color-primary)' }}
                     >
                       {insight.theme}
                     </p>
                   )}
                   {insight.interpretation && (
                     <p
-                      className="text-sm leading-relaxed"
-                      style={{ color: 'var(--color-secondary)', fontFamily: 'var(--font-narrative)' }}
+                      className="text-sm leading-relaxed font-narrative"
+                      style={{ color: 'var(--color-secondary)' }}
                     >
                       {insight.interpretation}
                     </p>
@@ -544,7 +543,7 @@ export function HostAgentAnswerPanel({ response, elapsedMs, onContinueSearch }: 
         data-testid="host-agent-cited-journals"
         style={sectionAnimationStyle(2)}
       >
-        <h4 className="mb-2.5 text-sm text-[var(--color-primary)]" style={{ fontFamily: 'var(--font-control)' }}>
+        <h4 className="mb-2.5 text-sm text-[var(--color-primary)] font-control">
           {lang === 'en' ? 'Cited Journals' : '引用日志'}
         </h4>
         {response.evidence.length > 0 ? (
@@ -607,9 +606,8 @@ export function HostAgentAnswerPanel({ response, elapsedMs, onContinueSearch }: 
                               />
                             ) : thumbnailFailed ? (
                               <span
-                                className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/25 px-1 text-center text-[0.62rem] leading-tight text-[var(--color-muted)]"
+                                className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/25 px-1 text-center text-[0.62rem] leading-tight text-[var(--color-muted)] font-order"
                                 data-testid="host-agent-evidence-image-fallback"
-                                style={{ fontFamily: 'var(--font-order)' }}
                               >
                                 <span className="material-symbols-outlined text-base text-[var(--color-gold)]/80">
                                   broken_image
@@ -639,9 +637,9 @@ export function HostAgentAnswerPanel({ response, elapsedMs, onContinueSearch }: 
           </ul>
         ) : (
           <p
-            className="text-xs"
+            className="text-xs font-order"
             data-testid="host-agent-evidence-empty"
-            style={{ color: 'var(--color-muted)', fontFamily: 'var(--font-order)' }}
+            style={{ color: 'var(--color-muted)' }}
           >
             {t('hostAgentNoCitedEvidence')}
           </p>
@@ -652,8 +650,7 @@ export function HostAgentAnswerPanel({ response, elapsedMs, onContinueSearch }: 
             data-testid="host-agent-cited-toggle"
             aria-expanded={allCitedShown}
             onClick={() => setAllCitedShown((shown) => !shown)}
-            className="mt-3 cursor-pointer text-xs text-[var(--color-cyan)] transition-colors hover:text-[var(--color-gold)]"
-            style={{ fontFamily: 'var(--font-control)' }}
+            className="mt-3 cursor-pointer text-xs text-[var(--color-cyan)] transition-colors hover:text-[var(--color-gold)] font-control"
           >
             {allCitedShown ? t('hostAgentLessCited') : t('hostAgentMoreCited', { count: hiddenCited })}
           </button>
@@ -666,7 +663,7 @@ export function HostAgentAnswerPanel({ response, elapsedMs, onContinueSearch }: 
           data-testid="host-agent-related-extensions"
           style={sectionAnimationStyle(3)}
         >
-          <h4 className="mb-2 text-sm text-[var(--color-primary)]" style={{ fontFamily: 'var(--font-control)' }}>
+          <h4 className="mb-2 text-sm text-[var(--color-primary)] font-control">
             {lang === 'en' ? 'Related Topics' : '相关话题延展'}
           </h4>
           <div className="flex flex-wrap gap-2">
@@ -675,8 +672,7 @@ export function HostAgentAnswerPanel({ response, elapsedMs, onContinueSearch }: 
                 key={suggestion}
                 type="button"
                 onClick={() => onContinueSearch?.(suggestion)}
-                className="rounded-full border border-[var(--color-cyan)]/25 px-3 py-1.5 text-xs text-[var(--color-cyan)] hover:border-[var(--color-cyan)]/45"
-                style={{ fontFamily: 'var(--font-control)' }}
+                className="rounded-full border border-[var(--color-cyan)]/25 px-3 py-1.5 text-xs text-[var(--color-cyan)] hover:border-[var(--color-cyan)]/45 font-control"
               >
                 {suggestion}
               </button>
@@ -687,9 +683,9 @@ export function HostAgentAnswerPanel({ response, elapsedMs, onContinueSearch }: 
 
       {!summary && insights.length === 0 && response.evidence.length === 0 && (
         <p
-          className="text-xs"
+          className="text-xs font-order"
           data-testid="host-agent-evidence-empty"
-          style={{ color: 'var(--color-muted)', fontFamily: 'var(--font-order)' }}
+          style={{ color: 'var(--color-muted)' }}
         >
           {t('hostAgentNoCitedEvidence')}
         </p>

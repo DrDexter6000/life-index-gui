@@ -554,8 +554,7 @@ export default function IndexDiagnostics() {
       {/* Section Header (H2 inside DiagnosticCenterLayout's single H1) */}
       <section className="mb-6 text-center" aria-label={t('indexDiagnostics')}>
         <h2
-          className="mb-1.5 text-lg font-normal tracking-[0.06em] text-[var(--color-primary)]"
-          style={{ fontFamily: 'var(--font-divine)' }}
+          className="mb-1.5 text-lg font-normal tracking-[0.06em] text-[var(--color-primary)] font-divine"
         >
           {t('indexDiagnostics')}
         </h2>

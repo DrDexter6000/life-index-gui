@@ -20,7 +20,11 @@ import asyncio
 import logging
 from typing import Any
 
-from backend.core.cli_runner import CLIRunner
+from backend.core.cli_runner import (
+    CLIRunner,
+    invalidate_cli_compatibility,
+    mark_cli_compatible,
+)
 from backend.core.commands.reader import help_supports_subcommand, journal_help_args
 from backend.core.commands.system import health_args, version_args
 from backend.core.contracts import (
@@ -44,15 +48,23 @@ async def run_handshake(runner: CLIRunner | None = None) -> dict[str, Any]:
     - ``"ok"`` — compatible CLI, health payload validated;
     - ``"degraded"`` — compatible CLI whose health probe failed or carried
       a non-healthy / schema-mismatched payload;
+    - ``"unhealthy"`` — compatible CLI whose health payload explicitly
+      reports an unhealthy archive;
     - ``"incompatible"`` — CLI present but below the repo-version floor;
       ``upgrade_required=True`` with actionable upgrade guidance and NO
       data endpoint called;
     - ``"unavailable"`` — the CLI could not be spawned / answered at all.
     """
     runner = runner or CLIRunner()
+    command = getattr(runner, "command", None)
+    command_key = command if isinstance(command, str) and command else None
     try:
-        version_payload = await runner.run_json(version_args())
+        version_payload = await runner.run_json(
+            version_args(), timeout=getattr(runner, "health_timeout", None)
+        )
     except CLIError as exc:
+        if command_key:
+            invalidate_cli_compatibility(command_key)
         return _terminal_result(
             status="unavailable",
             cli_available=False,
@@ -63,6 +75,8 @@ async def run_handshake(runner: CLIRunner | None = None) -> dict[str, Any]:
             },
         )
     if not isinstance(version_payload, dict):
+        if command_key:
+            invalidate_cli_compatibility(command_key)
         return _terminal_result(
             status="unavailable",
             cli_available=True,
@@ -73,7 +87,13 @@ async def run_handshake(runner: CLIRunner | None = None) -> dict[str, Any]:
         )
     base = _evaluate_version(version_payload)
     if base["status"] == "incompatible":
+        if command_key:
+            invalidate_cli_compatibility(command_key)
         return base
+    # A compatible CLI warms the shared execution gate so the first data
+    # command after startup needs no second version probe.
+    if command_key:
+        mark_cli_compatible(command_key)
     health_result, capabilities = await asyncio.gather(
         _probe_health(runner, base),
         _probe_capabilities(runner),

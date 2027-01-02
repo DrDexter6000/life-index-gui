@@ -1,55 +1,11 @@
 import { z } from 'zod';
 
-// ── API envelope ───────────────────────────────────────────────────────────
+// ── API error payload ──────────────────────────────────────────────────────
 
 export const APIErrorSchema = z.object({
   code: z.string(),
   message: z.string(),
   details: z.record(z.string(), z.unknown()).optional(),
-});
-
-export const APIResponseSchema = z.object({
-  ok: z.boolean(),
-  data: z.unknown().nullable(),
-  error: APIErrorSchema.nullable(),
-  meta: z.record(z.string(), z.unknown()).nullable().optional(),
-});
-
-// ── Journal schemas ────────────────────────────────────────────────────────
-
-export const JournalSummarySchema = z.object({
-  id: z.string(),
-  title: z.string(),
-  date: z.string(),
-  abstract: z.string().nullable().default(null),
-  topics: z.array(z.string()).default([]),
-  moods: z.array(z.string()).default([]),
-  people: z.array(z.string()).default([]),
-  tags: z.array(z.string()).default([]),
-  location: z.string().nullable().default(null),
-  project: z.string().nullable().default(null),
-});
-
-export const JournalDetailSchema = z.object({
-  id: z.string(),
-  title: z.string(),
-  date: z.string(),
-  content: z.string(),
-  abstract: z.string().nullable().default(null),
-  topics: z.array(z.string()).default([]),
-  moods: z.array(z.string()).default([]),
-  people: z.array(z.string()).default([]),
-  location: z.string().nullable().default(null),
-  weather: z.string().nullable().default(null),
-  project: z.string().nullable().default(null),
-  links: z.array(z.string()).default([]),
-  wordCount: z.number().default(0),
-  attachments: z.array(z.object({
-    relPath: z.string(),
-    filename: z.string(),
-    contentType: z.string().default('application/octet-stream'),
-    sizeBytes: z.number().nullable().default(null),
-  })).default([]),
 });
 
 // ── GUI-owned Archives dashboard v1 ───────────────────────────────────────
@@ -118,16 +74,6 @@ export const EntityExpansionSchema = z.object({
   expansions: z.array(EntityExpansionEntrySchema).default([]),
 }).passthrough();
 
-export const RawSearchResponseSchema = z.object({
-  results: z.array(z.record(z.string(), z.unknown())).optional(),
-  l2_results: z.array(z.record(z.string(), z.unknown())).optional(),
-  l1_results: z.array(z.record(z.string(), z.unknown())).optional(),
-  total: z.number().optional(),
-  total_found: z.number().optional(),
-  entity_expansion: EntityExpansionSchema.optional(),
-  meta: z.record(z.string(), z.unknown()).optional(),
-});
-
 // ── Health schemas (S2 — Health Center) ────────────────────────────────────
 
 export const HealthCheckSchema = z.object({
@@ -150,9 +96,15 @@ export const HealthCheckSchema = z.object({
     .nullable(),
   error: z
     .object({
-      returncode: z.number(),
+      // run_handshake terminal errors: spawn/unavailable failures carry a
+      // returncode; version/health-schema failures carry code + detail and
+      // NO returncode. Unknown extra fields pass through untouched.
+      returncode: z.number().optional(),
+      code: z.string().optional(),
+      detail: z.unknown().optional(),
       message: z.string(),
     })
+    .passthrough()
     .nullable()
     .optional(),
 });
@@ -477,6 +429,7 @@ export const HostAgentStreamErrorEventSchema = z.object({
     z.object({
       code: z.string(),
       message: z.string(),
+      source: z.enum(['transport', 'host-agent', 'api']).optional(),
     }),
     APIErrorSchema,
     z.object({

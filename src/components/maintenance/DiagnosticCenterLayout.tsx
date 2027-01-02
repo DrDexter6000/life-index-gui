@@ -66,8 +66,7 @@ export default function DiagnosticCenterLayout() {
           <Link
             to="/archives"
             data-testid="diagnostic-back-to-panel"
-            className="inline-flex items-center gap-1.5 text-xs uppercase tracking-widest text-[var(--color-muted)] transition-colors duration-300 hover:text-[var(--color-primary)]"
-            style={{ fontFamily: 'var(--font-control)' }}
+            className="inline-flex items-center gap-1.5 text-xs uppercase tracking-widest text-[var(--color-muted)] transition-colors duration-300 hover:text-[var(--color-primary)] font-control"
           >
             <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_back</span>
             <span>{t('studioBackToPanel')}</span>
@@ -75,8 +74,7 @@ export default function DiagnosticCenterLayout() {
         </div>
         <section className="mb-8 text-center" aria-label={t('hostAgentGuideTitle')}>
           <h1
-            className="mb-2 text-[var(--text-display)] font-normal tracking-[0.06em] text-[var(--color-primary)]"
-            style={{ fontFamily: 'var(--font-divine)' }}
+            className="mb-2 text-[var(--text-display)] font-normal tracking-[0.06em] text-[var(--color-primary)] font-divine"
           >
             {t('hostAgentGuideTitle')}
           </h1>
@@ -92,8 +90,7 @@ export default function DiagnosticCenterLayout() {
         <Link
           to="/archives"
           data-testid="diagnostic-back-to-panel"
-          className="inline-flex items-center gap-1.5 text-xs uppercase tracking-widest text-[var(--color-muted)] transition-colors duration-300 hover:text-[var(--color-primary)]"
-          style={{ fontFamily: 'var(--font-control)' }}
+          className="inline-flex items-center gap-1.5 text-xs uppercase tracking-widest text-[var(--color-muted)] transition-colors duration-300 hover:text-[var(--color-primary)] font-control"
         >
           <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_back</span>
           <span>{t('studioBackToPanel')}</span>
@@ -102,8 +99,8 @@ export default function DiagnosticCenterLayout() {
           type="button"
           onClick={handleRefresh}
           data-testid="diagnostic-refresh-button"
-          className="li-ghost-btn inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium max-sm:min-h-10"
-          style={{ fontFamily: 'var(--font-control)', letterSpacing: '0.08em' }}
+          className="li-ghost-btn inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium max-sm:min-h-10 font-control"
+          style={{ letterSpacing: '0.08em' }}
           title={t('healthRetry')}
         >
           <span className="material-symbols-outlined text-base" aria-hidden="true">refresh</span>
@@ -114,8 +111,7 @@ export default function DiagnosticCenterLayout() {
       {/* Header */}
       <section className="text-center mb-6" aria-label={t('diagnosticCenter')}>
         <h1
-          className="text-[var(--text-display)] font-normal tracking-[0.08em] text-[var(--color-primary)] mb-2"
-          style={{ fontFamily: 'var(--font-divine)' }}
+          className="text-[var(--text-display)] font-normal tracking-[0.08em] text-[var(--color-primary)] mb-2 font-divine"
         >
           {t('diagnosticCenter')}
         </h1>

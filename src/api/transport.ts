@@ -1,6 +1,6 @@
 /**
  * Thin browser transport helpers for GUI 1.0 surfaces the generated JSON
- * client does not cover: the ask SSE relay, multipart capture uploads, and
+ * client does not cover: SSE parsing, multipart capture uploads, and
  * media file URLs. Zero business logic, zero intelligence — the host agent
  * plans, the GUI presents, this file only moves bytes.
  */
@@ -10,38 +10,29 @@ import {
   normalizeAttachmentRelPath,
   parseApiResponse,
 } from './generated';
-import type { AskStreamRequest } from './generated';
+import type {
+  OrbitCompanionConfig,
+  OrbitConfigRelayRequest,
+  OrbitResetData,
+} from './generated';
 
-// ── Ask SSE relay (POST /api/ask/stream) ───────────────────────────────────
-
-/** Payload of an `event: error` frame relayed from the Host Agent stream. */
-export interface AskSseErrorData {
-  code?: string;
-  message?: string;
-  [key: string]: unknown;
-}
-
-/** One parsed SSE frame: its event type plus the JSON-decoded data payload. */
-export type AskSseEvent =
-  | { type: 'error'; data: AskSseErrorData }
-  | { type: string; data: unknown };
-
-export interface AskSseHandlers {
-  /** Invoked once per data-bearing frame with its event type and payload. */
-  onEvent: (eventType: string, data: unknown) => void;
-}
-
-export interface AskSseOptions {
-  signal?: AbortSignal;
-  /** Injectable fetch for deterministic tests. */
-  fetchImpl?: typeof fetch;
-}
+// ── Server-Sent Events ─────────────────────────────────────────────────────
 
 function stripSseFieldValue(value: string): string {
   return value.startsWith(' ') ? value.slice(1) : value;
 }
 
-function emitSseFrame(frame: string, onEvent: (eventType: string, data: unknown) => void): void {
+type SseEvent = { type: string; data: unknown };
+
+export interface ReadSseEventsOptions {
+  /** Reject a data payload that is not JSON instead of passing it through. */
+  strictJson?: boolean;
+  /** ApiClientError code for that rejection. */
+  malformedErrorCode?: string;
+}
+
+/** Decode one frame; null when it carries no data (comments, heartbeats). */
+function emitSseFrame(frame: string, options: ReadSseEventsOptions): SseEvent | null {
   let eventType = 'message';
   const dataLines: string[] = [];
   for (const line of frame.split('\n')) {
@@ -53,29 +44,34 @@ function emitSseFrame(frame: string, onEvent: (eventType: string, data: unknown)
     }
     // Other SSE fields (id:, retry:) carry nothing this transport needs.
   }
-  if (dataLines.length === 0) return;
+  if (dataLines.length === 0) return null;
   const rawData = dataLines.join('\n'); // multi-line data joins with \n per spec
   let data: unknown = rawData;
   try {
     data = JSON.parse(rawData) as unknown;
   } catch {
-    // Non-JSON payload passes through verbatim as a raw string.
+    if (options.strictJson) {
+      throw new ApiClientError(
+        'Host Agent returned a malformed stream event.',
+        200,
+        options.malformedErrorCode ?? 'HOST_AGENT_MALFORMED_EVENT',
+        undefined,
+        'transport',
+      );
+    }
+    // Otherwise a non-JSON payload passes through verbatim as a raw string.
   }
-  onEvent(eventType, data);
+  return { type: eventType, data };
 }
 
 /**
- * Emit every complete frame in the buffer and return the unparsed remainder.
+ * Split every complete frame off the buffer and keep the unparsed remainder.
  *
  * Normalization holds back a lone trailing CR: it may be the first half of a
  * CRLF pair whose LF lands in the next chunk, so converting it early would
  * fabricate a frame boundary.
  */
-function drainSseFrames(
-  buffer: string,
-  onEvent: (eventType: string, data: unknown) => void,
-  flush = false,
-): string {
+function drainSseFrames(buffer: string, flush = false): { frames: string[]; remainder: string } {
   let normalized = buffer.replace(/\r\n/g, '\n');
   let pendingCr = '';
   if (!flush && normalized.endsWith('\r')) {
@@ -85,62 +81,50 @@ function drainSseFrames(
   normalized = normalized.replace(/\r/g, '\n');
   const frames = normalized.split('\n\n');
   const remainder = frames.pop() ?? '';
-  for (const frame of frames) emitSseFrame(frame, onEvent);
-  if (flush && remainder.length > 0) emitSseFrame(remainder, onEvent);
-  return flush ? '' : remainder + pendingCr;
+  if (!flush) return { frames, remainder: remainder + pendingCr };
+  if (remainder.length > 0) frames.push(remainder);
+  return { frames, remainder: '' };
 }
 
 /**
- * Relay one ask query to the Host Agent over the backend's SSE stream.
+ * The one SSE parser: yield each data-bearing frame of a streaming response.
  *
  * Frames are parsed across arbitrary chunk boundaries (chunk splits may fall
- * mid-frame), `: ping` heartbeats are ignored, and an AbortSignal cancels the
- * fetch and the body reader cleanly. Non-2xx answers surface as
- * ApiClientError carrying the standard envelope's code/message.
+ * mid-frame), `: ping` heartbeats are ignored, and a trailing frame without a
+ * final blank line is still emitted. The body reader is cancelled and released
+ * on EOF, error, abort, or when the consumer stops iterating.
  */
-export async function streamAskSse(
-  request: AskStreamRequest,
-  handlers: AskSseHandlers,
-  options: AskSseOptions = {},
-): Promise<void> {
-  const doFetch = options.fetchImpl ?? fetch;
-  const endpoint = V1_ENDPOINTS.postAskStream;
-  const response = await doFetch(endpoint.path, {
-    method: endpoint.method,
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-    },
-    body: JSON.stringify(request),
-    credentials: 'same-origin',
-    signal: options.signal,
-  });
-
-  if (!response.ok) {
-    // Non-streaming failures answer with the standard JSON error envelope.
-    await parseApiResponse<never>(response);
-    throw new ApiClientError(
-      `HTTP ${response.status}: ${response.statusText}`,
-      response.status,
-      'HTTP_ERROR',
-    );
-  }
+export async function* readSseEvents(
+  response: Response,
+  options: ReadSseEventsOptions = {},
+): AsyncGenerator<SseEvent> {
   if (!response.body) {
-    throw new ApiClientError('Ask stream returned no body.', response.status, 'EMPTY_STREAM');
+    throw new ApiClientError(
+      'Stream returned no body.',
+      response.status,
+      'EMPTY_STREAM',
+      undefined,
+      'transport',
+    );
   }
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      buffer = drainSseFrames(buffer, handlers.onEvent);
+    let done = false;
+    while (!done) {
+      const chunk = await reader.read();
+      done = chunk.done;
+      buffer += chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true });
+      const drained = drainSseFrames(buffer, done);
+      buffer = drained.remainder;
+      // Decoded one at a time, so events ahead of a malformed frame still arrive.
+      for (const frame of drained.frames) {
+        const event = emitSseFrame(frame, options);
+        if (event) yield event;
+      }
     }
-    buffer += decoder.decode();
-    drainSseFrames(buffer, handlers.onEvent, true);
   } finally {
     try {
       await reader.cancel();
@@ -153,51 +137,51 @@ export async function streamAskSse(
 
 export type OrbitReasoningEffort = 'default' | 'low' | 'medium' | 'high' | 'max';
 
-export interface OrbitCompanionConfig {
-  provider: 'openai' | 'anthropic' | string;
-  model: string;
-  base_url: string;
-  api_key_set: boolean;
-  provider_configured: boolean;
-  reasoning_effort?: OrbitReasoningEffort | string;
-  config_path?: string;
+function expectedHostHeaders(expectedHostAgentUrl?: string): Record<string, string> {
+  const trimmed = expectedHostAgentUrl?.trim();
+  // Fetch headers require ByteString (0x00..0xFF); encodeURI keeps ASCII URLs readable
+  // while safely percent-encoding non-ASCII host paths (e.g. Chinese segments).
+  return trimmed ? { 'X-Expected-Host-Agent-Url': encodeURI(trimmed) } : {};
 }
 
-export interface OrbitCompanionConfigUpdate {
-  provider: 'openai' | 'anthropic';
-  model: string;
-  base_url?: string;
-  api_key?: string;
-  clear_api_key?: boolean;
-  reasoning_effort?: OrbitReasoningEffort;
-}
-
-export async function getOrbitCompanionConfig(): Promise<OrbitCompanionConfig> {
-  const response = await fetch('/api/ask/orbit-config', {
-    method: 'GET',
+export async function getOrbitCompanionConfig(
+  expectedHostAgentUrl?: string,
+): Promise<OrbitCompanionConfig> {
+  const endpoint = V1_ENDPOINTS.getAskOrbitConfig;
+  const headers = expectedHostHeaders(expectedHostAgentUrl);
+  const response = await fetch(endpoint.path, {
+    method: endpoint.method,
+    ...(Object.keys(headers).length > 0 ? { headers } : {}),
     credentials: 'same-origin',
   });
   return parseApiResponse<OrbitCompanionConfig>(response);
 }
 
 export async function putOrbitCompanionConfig(
-  payload: OrbitCompanionConfigUpdate,
+  payload: OrbitConfigRelayRequest,
+  expectedHostAgentUrl?: string,
 ): Promise<OrbitCompanionConfig> {
-  const response = await fetch('/api/ask/orbit-config', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+  const endpoint = V1_ENDPOINTS.putAskOrbitConfig;
+  const response = await fetch(endpoint.path, {
+    method: endpoint.method,
+    headers: { 'Content-Type': 'application/json', ...expectedHostHeaders(expectedHostAgentUrl) },
     body: JSON.stringify(payload),
     credentials: 'same-origin',
   });
   return parseApiResponse<OrbitCompanionConfig>(response);
 }
 
-export async function resetOrbitConversations(): Promise<{ cleared?: number | boolean }> {
-  const response = await fetch('/api/ask/orbit-reset', {
-    method: 'POST',
+export async function resetOrbitConversations(
+  expectedHostAgentUrl?: string,
+): Promise<OrbitResetData> {
+  const endpoint = V1_ENDPOINTS.postAskOrbitReset;
+  const headers = expectedHostHeaders(expectedHostAgentUrl);
+  const response = await fetch(endpoint.path, {
+    method: endpoint.method,
+    ...(Object.keys(headers).length > 0 ? { headers } : {}),
     credentials: 'same-origin',
   });
-  return parseApiResponse<{ cleared?: number | boolean }>(response);
+  return parseApiResponse<OrbitResetData>(response);
 }
 
 // ── Multipart capture uploads ──────────────────────────────────────────────

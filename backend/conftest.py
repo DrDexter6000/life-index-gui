@@ -10,6 +10,9 @@ Enforces three non-negotiable test invariants:
    ``life-index`` is not on ``PATH``, skip real-CLI tests across both
    ``test_real_*.py``, ``backend/tests/contract/``, and ``test_real_cli_*``
    items with a clear reason.
+3. CLI compatibility isolation: the shared ``CLIRunner`` compatibility gate
+   caches positive ``version`` probes process-wide; every test starts (and
+   ends) with an empty cache so no test can inherit another test's verdict.
 """
 
 from __future__ import annotations
@@ -20,7 +23,8 @@ import shutil
 
 import pytest
 
-from backend.adapter import cli_adapter
+from backend.core.cli_runner import clear_compatibility_cache
+from backend.features.remote.session_store import reset_for_tests as reset_remote_sessions
 
 
 @pytest.fixture(autouse=True)
@@ -33,13 +37,25 @@ def _enforce_isolated_sandbox_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     monkeypatch.setenv("LIFE_INDEX_DATA_DIR", str(sandbox_dir))
     monkeypatch.delenv("LIFE_INDEX_DEFAULT_LOCATION", raising=False)
     monkeypatch.delenv("LIFE_INDEX_SEARCH_LEVEL", raising=False)
+    # A developer-shell override would point the session-store reset below at
+    # their real remote session file.
+    monkeypatch.delenv("LIFE_INDEX_REMOTE_STATE_PATH", raising=False)
 
 
 @pytest.fixture(autouse=True)
-def _forget_cli_compatibility() -> None:
-    """Adapters share one compatibility record; no test may inherit another's."""
-    cli_adapter._compat_ok_at.clear()
-    cli_adapter._compat_probes.clear()
+def _clear_cli_compatibility_cache() -> None:
+    """No test may leak cached CLI compatibility state to another test."""
+    clear_compatibility_cache()
+    yield
+    clear_compatibility_cache()
+
+
+@pytest.fixture(autouse=True)
+def _reset_remote_session_store(_enforce_isolated_sandbox_env: None) -> None:
+    """No test may leak pairing codes, sessions, or env-code usage."""
+    reset_remote_sessions()
+    yield
+    reset_remote_sessions()
 
 
 def _is_real_cli_test(item: pytest.Item) -> bool:

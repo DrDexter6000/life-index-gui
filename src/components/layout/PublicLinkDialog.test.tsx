@@ -92,8 +92,8 @@ describe('PublicLinkDialog', () => {
     const { onClose } = renderDialog();
 
     const link = await screen.findByTestId('public-link-long-term-link');
-    expect(link).toHaveAttribute('href', '/maintenance/host-agent');
-    expect(link).toHaveTextContent('查看手机远程访问与 v1.1 长期配对规划');
+    expect(link).toHaveAttribute('href', '/maintenance/host-agent#host-agent-remote-heading');
+    expect(link).toHaveTextContent('长期使用？前往配对与吊销手机设备');
 
     fireEvent.click(link);
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -130,7 +130,11 @@ describe('PublicLinkDialog', () => {
   it.each([
     [
       'PUBLIC_LINK_START_TIMEOUT',
-      '等待 Cloudflare 分配临时隧道超时，可能受当前网络环境限制；请检查网络或稍后重试（长期安全配对规划在 v1.1 提供）。',
+      '等待 Cloudflare 分配临时隧道超时，可能受当前网络环境限制；请检查网络或稍后重试，长期使用可改用 Tailscale Serve / 自定义 HTTPS 配对。',
+    ],
+    [
+      'PUBLIC_LINK_PORT_IN_USE',
+      '公开链接需要的本机端口已被占用（默认 15173）。请停止占用该端口的进程或上一次未退出的隧道后重试。',
     ],
     [
       'PUBLIC_LINK_CLOUDFLARED_MISSING',
@@ -173,6 +177,7 @@ describe('PublicLinkDialog', () => {
     fireEvent.click(cancel);
 
     await waitFor(() => expect(mocks.stop).toHaveBeenCalledTimes(1));
+    expect(mocks.stop).toHaveBeenCalledWith({ jobId: 'job-1' });
     expect(await screen.findByRole('button', { name: '生成公开链接' })).toBeInTheDocument();
   });
 
@@ -194,9 +199,12 @@ describe('PublicLinkDialog', () => {
 
     const cancel = await screen.findByTestId('public-link-cancel-generating');
     expect(cancel).toBeEnabled();
+    // The job id is known once start() has answered and the stream is open.
+    await waitFor(() => expect(mocks.events).toHaveBeenCalledTimes(1));
     fireEvent.click(cancel);
 
     await waitFor(() => expect(mocks.stop).toHaveBeenCalledTimes(1));
+    expect(mocks.stop).toHaveBeenCalledWith({ jobId: 'job-1' });
     expect(await screen.findByRole('button', { name: '生成公开链接' })).toBeInTheDocument();
   });
 
@@ -219,6 +227,60 @@ describe('PublicLinkDialog', () => {
 
     expect(await screen.findByText('https://reopened.trycloudflare.com/link?code=reopen1')).toBeInTheDocument();
     expect(mocks.events).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops a running link by its job id', async () => {
+    mocks.getStatus.mockResolvedValueOnce({
+      ...idleStatus,
+      running: true,
+      startJobId: 'job-7',
+      phase: 'ready',
+      tunnelUrl: 'https://running.trycloudflare.com',
+    });
+    renderDialog();
+
+    fireEvent.click(await screen.findByRole('button', { name: '停止公开链接' }));
+
+    await waitFor(() => expect(mocks.stop).toHaveBeenCalledWith({ jobId: 'job-7' }));
+    expect(await screen.findByRole('button', { name: '生成公开链接' })).toBeInTheDocument();
+  });
+
+  it('closes on Escape while open', async () => {
+    const { onClose } = renderDialog();
+    await screen.findByRole('dialog');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets risk acknowledgement on reopen and focuses the dialog on open', async () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <MemoryRouter>
+        <PublicLinkDialog isOpen={true} onClose={onClose} />
+      </MemoryRouter>,
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    expect(document.activeElement).toBe(dialog);
+
+    const checkbox = screen.getByRole('checkbox');
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+
+    rerender(
+      <MemoryRouter>
+        <PublicLinkDialog isOpen={false} onClose={onClose} />
+      </MemoryRouter>,
+    );
+    rerender(
+      <MemoryRouter>
+        <PublicLinkDialog isOpen={true} onClose={onClose} />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('checkbox')).not.toBeChecked();
   });
 
   it('disables cancel button with stopping label while stop request is in flight', async () => {

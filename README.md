@@ -113,7 +113,7 @@ Life Index 的底层能力适合 Agent 调用，但人需要一个可扫描、�
 - Python 3.11-3.13（当前依赖的 `pydantic-core` / `Pillow` 尚未覆盖 Python 3.14 wheel）
 - Life Index CLI `v2.1.0+` 已安装并可在本机运行（需要 HEIC 预览派生时可选安装 `pillow-heif`）
 - 可选：宿主 agent，用于星轨 AI+（Orbit AI+）有据问答
-- 可选：`cloudflared`，用于 v1.0 临时加密手机远程访问（Tailscale Serve / 自定义 HTTPS 长期配对规划在 v1.1）
+- 可选：手机远程访问——长期配对用 Tailscale Serve 或你自己的 HTTPS 反向代理；临时访问用 `cloudflared`
 
 ```bash
 git clone https://github.com/DrDexter6000/life-index-gui.git
@@ -177,7 +177,37 @@ npm run gui-upgrade:apply
 
 ## 手机远程访问
 
-手机远程访问在 v1.0 仅开放 **`cloudflared` Quick Tunnel 临时通道**（右上角「公开链接」或 `npm run remote-link:start` 启动，带一次性码鉴权，不透传 SSE，AI+ 默认关闭）；**Tailscale Serve / 自定义 HTTPS 长期安全配对与会话吊销规划在 v1.1** 的统一 RemoteSession 架构交付——`/maintenance/host-agent` 页面当前如实显示「规划中 · v1.1」，不会再生成无法兑换的配对码（`POST /api/v1/remote/pair` 以 `501 REMOTE_PAIRING_PLANNED` fail-closed）。不支持未鉴权的裸露端口或 SSH/ngrok/frp 路径；所有本地控制面与配置写入接口在远程通道一律 fail-closed 拦截。
+手机远程访问有两类通道，配对与会话由同一套 `backend/features/remote/` 与 `RemoteSession` 管理：
+
+- **长期通道（Tailscale Serve / 自定义 HTTPS）**：在桌面端 `/maintenance/host-agent` 生成一次性配对二维码；手机打开链接后经 `/auth/exchange` 换取 `HttpOnly` 会话 cookie（默认 30 天），支持 Orbit AI+；同一页面可一次吊销全部配对码与会话。
+- **临时通道（`cloudflared` Quick Tunnel）**：右上角「公开链接」或 `npm run remote-link:start`，一次性码鉴权，不透传 SSE，AI+ 默认关闭。
+
+不支持未鉴权的裸露端口或 SSH/ngrok/frp 路径；所有本地控制面与配置写入接口在远程通道一律 fail-closed 拦截。
+
+### 长期配对（Tailscale Serve / 自定义 HTTPS）
+
+手机访问的必须是一个**独立的远程监听**，而不是桌面端服务：
+
+```bash
+npm run build
+
+# 终端 1：远程监听后端（开启会话鉴权）
+LIFE_INDEX_REMOTE_AUTH_ENABLED=1 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8022
+# Windows PowerShell：$env:LIFE_INDEX_REMOTE_AUTH_ENABLED='1'; python -m uvicorn backend.main:app --host 127.0.0.1 --port 8022
+
+# 终端 2：页面服务，把 /api、/auth、/attachments 转给上面的后端
+node scripts/mobile-acceptance-server.mjs --host 127.0.0.1 --port 5180 --backend http://127.0.0.1:8022
+
+# 终端 3：让 Tailscale Serve 转发到页面服务
+tailscale serve --bg 5180
+```
+
+- **绝不要**让 Tailscale Serve 或反向代理指向桌面端后端，或指向代理到它的页面服务：桌面端不做会话鉴权。
+- 自定义 HTTPS：让你的反向代理指向同一个页面服务，再在配对页面填写它的 `https://` 来源。
+- 桌面端与远程监听须以同一系统用户运行，共享 `~/.life-index-gui/remote-sessions.json`（可用 `LIFE_INDEX_REMOTE_STATE_PATH` 覆盖，两边必须一致）；文件里只保存配对码与会话令牌的 SHA-256 摘要。
+- 对应的桌面端接口是 `POST /api/v1/remote/pair` 与 `POST /api/v1/remote/revoke`，远程监听上一律 `403`。
+
+### 临时公开链接（Quick Tunnel）
 
 宿主 agent / 无头入口可以直接运行：
 
@@ -189,10 +219,11 @@ npm run remote-link:stop
 
 `remote-link:start` 会先验证本地 GUI 栈，再复用桌面按钮同一套后端 public-link 逻辑，输出 `gui.remote_link.v1` JSON。把其中的 `url` 和 `one_time_code` 转达给用户即可；`expires_at` 是隧道 TTL，`code_expires_at` 是一次性码过期时间。控制面仍留在本机，公网隧道只通向门后的 GUI 数据面。
 
-Windows 用户也可以用仓库内的 PowerShell helper 启动稳定移动栈、`cloudflared` Quick Tunnel 和一次性 code：
+Windows 上，稳定移动栈、`cloudflared` Quick Tunnel 和一次性 code 由仓库内的 PowerShell helper 启动。请通过下面的命令或 GUI 里的 Public Link 按钮使用它；helper 缺少会话认证参数时会拒绝启动（`TUNNEL_AUTH_INVALID`），不要直接运行：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-mobile-cloudflare-tunnel.ps1
+# 生成认证参数后调用 scripts/start-mobile-cloudflare-tunnel.ps1
+npm run remote-link:start
 ```
 
 Linux / WSL 原生 shell 目前不直接运行这个 `.ps1` helper。若需要手动走 `cloudflared`，请保留同样的 token-gated 后端约束，分三个终端启动：
@@ -201,11 +232,13 @@ Linux / WSL 原生 shell 目前不直接运行这个 `.ps1` helper。若需要�
 # 终端 1：生成临时会话值并启动 backend
 SESSION_TOKEN="$(node -e "console.log(crypto.randomBytes(32).toString('base64url'))")"
 ONE_TIME_CODE="$(node -e "console.log(crypto.randomBytes(24).toString('base64url'))")"
+ISSUED_AT="$(node -e "console.log(Math.floor(Date.now() / 1000))")"
 CODE_EXPIRES_AT="$(node -e "console.log(Math.floor(Date.now() / 1000) + 600)")"
 printf 'Open /link?code=%s after cloudflared prints the public host\n' "$ONE_TIME_CODE"
 
 LIFE_INDEX_PUBLIC_LINK_SESSION_TOKEN="$SESSION_TOKEN" \
 LIFE_INDEX_PUBLIC_LINK_ONE_TIME_CODE="$ONE_TIME_CODE" \
+LIFE_INDEX_PUBLIC_LINK_ISSUED_AT="$ISSUED_AT" \
 LIFE_INDEX_PUBLIC_LINK_CODE_EXPIRES_AT="$CODE_EXPIRES_AT" \
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```

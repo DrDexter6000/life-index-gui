@@ -141,6 +141,7 @@ describe('hostAgentAPI.stream', () => {
       await expect(stream.next()).rejects.toMatchObject({
         code: 'HOST_AGENT_MALFORMED_EVENT',
         status: 200,
+        source: 'transport',
       });
       expect(reader.cancel).toHaveBeenCalledTimes(1);
     } finally {
@@ -201,8 +202,67 @@ describe('hostAgentAPI.stream', () => {
         code: 'HOST_AGENT_STREAM_ERROR',
         message: 'relay failed',
         status: 200,
+        source: 'host-agent',
       });
       expect(reader.cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('preserves transport source on BFF-generated SSE error frames', async () => {
+    const encoder = new TextEncoder();
+    const reader = {
+      read: vi.fn().mockResolvedValueOnce({
+        done: false,
+        value: encoder.encode(
+          'event: error\ndata: {"code":"HOST_AGENT_STREAM_ERROR","message":"Host Agent 流在完成前中断。","source":"transport"}\n\n',
+        ),
+      }),
+      cancel: vi.fn().mockResolvedValue(undefined),
+      releaseLock: vi.fn(),
+    };
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      body: { getReader: () => reader },
+    } as unknown as Response);
+
+    try {
+      const stream = hostAgentAPI.stream('transport error frame');
+      await expect(stream.next()).rejects.toMatchObject({
+        code: 'HOST_AGENT_STREAM_ERROR',
+        status: 200,
+        source: 'transport',
+      });
+      expect(reader.cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
+
+describe('hostAgentAPI.stream failure attribution', () => {
+  it.each([
+    [
+      'an error envelope instead of a stream',
+      () => new Response(
+        JSON.stringify({ ok: false, data: null, error: { code: 'ANY_NEW_CODE', message: 'm' } }),
+        { status: 503 },
+      ),
+      'api',
+    ],
+    ['a non-envelope gateway page', () => new Response('<html>502</html>', { status: 502 }), 'transport'],
+    [
+      'a response without a body',
+      () => ({ ok: true, status: 200, statusText: 'OK', body: null }) as unknown as Response,
+      'transport',
+    ],
+  ])('does not blame the host agent for %s', async (_label, respond, source) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => respond());
+    try {
+      await expect(hostAgentAPI.stream('q').next()).rejects.toMatchObject({ source });
     } finally {
       vi.restoreAllMocks();
     }
@@ -255,11 +315,7 @@ describe('journalAPI.batchGet', () => {
 
 describe('hostAgentAPI.proposeMetadata', () => {
   it('preserves additive metadata root and nested fields through the API parser', async () => {
-    const response = {
-      ok: true,
-      status: 200,
-      statusText: 'OK',
-      json: vi.fn().mockResolvedValue({
+    const response = new Response(JSON.stringify({
         ok: true,
         data: {
           schema_version: 'gui.host_agent.metadata_proposal.v1',
@@ -277,8 +333,7 @@ describe('hostAgentAPI.proposeMetadata', () => {
           future_root: { provider_neutral: true },
         },
         error: null,
-      }),
-    } as unknown as Response;
+      }), { status: 200 });
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
 
     try {
@@ -294,11 +349,7 @@ describe('hostAgentAPI.proposeMetadata', () => {
   });
 
   it('rejects an unknown weather field instead of passing it to the UI', async () => {
-    const response = {
-      ok: true,
-      status: 200,
-      statusText: 'OK',
-      json: vi.fn().mockResolvedValue({
+    const response = new Response(JSON.stringify({
         ok: true,
         data: {
           schema_version: 'gui.host_agent.metadata_proposal.v1',
@@ -312,8 +363,7 @@ describe('hostAgentAPI.proposeMetadata', () => {
           policy: { preserve_user_fields: true },
         },
         error: null,
-      }),
-    } as unknown as Response;
+      }), { status: 200 });
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
 
     try {
@@ -329,11 +379,7 @@ describe('hostAgentAPI.proposeMetadata', () => {
   });
 
   it('rejects metadata proposal v2 instead of inventing a second UI contract', async () => {
-    const response = {
-      ok: true,
-      status: 200,
-      statusText: 'OK',
-      json: vi.fn().mockResolvedValue({
+    const response = new Response(JSON.stringify({
         ok: true,
         data: {
           schema_version: 'gui.host_agent.metadata_proposal.v2',
@@ -345,8 +391,7 @@ describe('hostAgentAPI.proposeMetadata', () => {
           policy: { preserve_user_fields: true },
         },
         error: null,
-      }),
-    } as unknown as Response;
+      }), { status: 200 });
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
 
     try {

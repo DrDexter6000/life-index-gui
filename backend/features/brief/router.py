@@ -23,6 +23,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict
 
 from backend.core import (
     CLIRunner,
@@ -34,6 +35,7 @@ from backend.core import (
     map_cli_error,
     require_schema_version,
 )
+from backend.core.security import RoutePosture, apply_router_posture
 from backend.models.response import APIResponse
 
 router = APIRouter(prefix="/v1/brief", tags=["brief"])
@@ -54,10 +56,40 @@ def get_cli_runner() -> CLIRunner:
     return CLIRunner()
 
 
+# ── response models ─────────────────────────────────────────────────────────
+
+
+class BriefData(BaseModel):
+    """``brief.v1`` payload verbatim plus the derived ``incomplete_sections``."""
+
+    model_config = ConfigDict(extra="allow")
+
+    schema_version: str
+    incomplete_sections: list[str]
+
+
+class BriefHeatmapDay(BaseModel):
+    """One CLI-reported day bucket."""
+
+    date: str
+    count: int
+
+
+class BriefHeatmapData(BaseModel):
+    """Projected aggregate buckets (days without a bucket are absent)."""
+
+    month: str
+    since: str
+    until: str
+    days: list[BriefHeatmapDay]
+    active_days: int
+    total_days_in_month: int
+
+
 # ── routes ──────────────────────────────────────────────────────────────────
 
 
-@router.get("")
+@router.get("", response_model=APIResponse[BriefData])
 async def brief(
     view: Literal["session", "day"] = Query("day"),
     date: str | None = Query(None),
@@ -88,7 +120,7 @@ async def brief(
     )
 
 
-@router.get("/heatmap")
+@router.get("/heatmap", response_model=APIResponse[BriefHeatmapData])
 async def brief_heatmap(
     month: str = Query(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
     runner: CLIRunner = Depends(get_cli_runner),
@@ -225,3 +257,6 @@ def _cli_error_response(exc: CLIError) -> JSONResponse:
         status_code=mapped.http_status,
         content=APIResponse.error_response(mapped.code, mapped.message).model_dump(),
     )
+
+
+apply_router_posture(router, RoutePosture.REMOTE_DATA)

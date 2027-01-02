@@ -13,19 +13,15 @@ function facetKey(params: IndexTreeDiscoverParams = {}) {
 }
 
 function navigateSelectionKey(params: IndexTreeNavigateParams = {}) {
-  const filterKey = (params.filters ?? [])
+  return (params.filters ?? [])
     .map((filter) => `${filter.facet}=${filter.values.join('||')}`)
     .join('&');
-  const entityKey = (params.entityNeighbors ?? []).join('||');
-  return [filterKey, entityKey].filter(Boolean).join(';');
 }
 
 function hasNavigationSelection(params: IndexTreeNavigateParams) {
-  const hasFilters = (params.filters ?? []).some(
+  return (params.filters ?? []).some(
     (filter) => filter.facet.trim().length > 0 && filter.values.some((value) => value.trim().length > 0),
   );
-  const hasEntities = (params.entityNeighbors ?? []).some((entity) => entity.trim().length > 0);
-  return hasFilters || hasEntities;
 }
 
 export const indexTreeKeys = {
